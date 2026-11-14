@@ -1,0 +1,1 @@
+package dev.justapie.kurumi.domain.user;
