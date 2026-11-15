@@ -1,0 +1,1 @@
+package dev.justapie.kurumi.infrastructure.adapter.user.out.cuid2;
