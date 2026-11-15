@@ -7,8 +7,7 @@ import lombok.Data;
 import lombok.experimental.Accessors;
 
 import java.time.LocalDateTime;
-import java.util.BitSet;
-import java.util.Set;
+import java.util.*;
 
 @Builder
 @AllArgsConstructor(access = AccessLevel.PRIVATE)
@@ -33,19 +32,31 @@ public class Role {
             return false;
         }
 
-        if (this.permission.get(0)) {
+        if (this.permission.get(Permission.Super.ordinal())) {
             return true;
         }
 
-        Set<Permission> prereqs = permission.prerequisites();
+        Set<Permission> visited = EnumSet.noneOf(Permission.class);
+        Deque<Permission> stack = new ArrayDeque<>();
 
-        for (Permission p : prereqs) {
-            if (!this.permission.get(p.ordinal())) {
+        visited.add(permission);
+        stack.push(permission);
+
+        while (!stack.isEmpty()) {
+            Permission current = stack.pop();
+
+            if (!this.permission.get(current.ordinal())) {
                 return false;
+            }
+
+            for (Permission prerequisite : current.prerequisites()) {
+                if (visited.add(prerequisite)) {
+                    stack.push(prerequisite);
+                }
             }
         }
 
-        return this.permission.get(permission.ordinal());
+        return true;
     }
 
     public static class RoleBuilder {
