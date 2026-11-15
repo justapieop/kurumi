@@ -26,7 +26,7 @@ public final class User {
             User user = new User(this.id, this.createdAt$value, this.suspended$value, this.state$value);
 
             if (user.id.value().isBlank()) {
-                throw new InvalidUserParameter();
+                throw new InvalidUserParameter("User id must not be blank");
             }
 
             return user;
