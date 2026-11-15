@@ -29,6 +29,10 @@ public class Role {
     private final BitSet permission = new BitSet();
 
     public boolean hasPermission(Permission permission) {
+        if (!this.active) {
+            return false;
+        }
+
         if (this.permission.get(0)) {
             return true;
         }
