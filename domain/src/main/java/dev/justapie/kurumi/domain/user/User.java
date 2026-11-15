@@ -21,6 +21,14 @@ public final class User {
     @Builder.Default
     private final UserState state = UserState.UNVERIFIED;
 
+    public User setState(UserState newState) throws InvalidUserParameter {
+        return User.builder().id(this.id)
+                .createdAt(this.createdAt)
+                .suspended(this.suspended)
+                .state(newState)
+                .build();
+    }
+
     public static class UserBuilder {
         public User build() throws InvalidUserParameter {
             User user = new User(this.id, this.createdAt$value, this.suspended$value, this.state$value);
