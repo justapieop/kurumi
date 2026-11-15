@@ -11,6 +11,7 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
 
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testRuntimeOnly 'com.h2database:h2'
 }
 
 tasks.named('bootJar') {
@@ -19,4 +20,8 @@ tasks.named('bootJar') {
 
 tasks.named('jar') {
     enabled = false
+}
+
+tasks.named('bootRun') {
+    workingDir = rootProject.projectDir
 }
