@@ -22,11 +22,11 @@ public final class User {
     private final UserState state = UserState.UNVERIFIED;
 
     public static class UserBuilder {
-        public User build() throws InvalidUserId {
+        public User build() throws InvalidUserParameter {
             User user = new User(this.id, this.createdAt$value, this.suspended$value, this.state$value);
 
             if (user.id.value().isBlank()) {
-                throw new InvalidUserId();
+                throw new InvalidUserParameter();
             }
 
             return user;
