@@ -1,6 +1,6 @@
 package dev.justapie.kurumi.infrastructure.adapter.user.out.cuid2;
 
-import dev.justapie.kurumi.application.ports.user.in.UserIdRepository;
+import dev.justapie.kurumi.application.user.ports.in.UserIdRepository;
 import dev.justapie.kurumi.domain.user.UserId;
 import io.github.thibaultmeyer.cuid.CUID;
 import org.springframework.stereotype.Repository;

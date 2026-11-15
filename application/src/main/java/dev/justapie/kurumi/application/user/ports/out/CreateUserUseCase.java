@@ -1,4 +1,4 @@
-package dev.justapie.kurumi.application.ports.user.out;
+package dev.justapie.kurumi.application.user.ports.out;
 
 import dev.justapie.kurumi.domain.user.User;
 
