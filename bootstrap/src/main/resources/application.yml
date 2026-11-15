@@ -1,6 +1,12 @@
 spring:
   application:
     name: suzuka
+  config:
+    import: "optional:file:./.env[.properties]"
+  profiles:
+    default: ${PROFILE:prod}
+  jpa:
+    open-in-view: false
   mvc:
     problemdetails:
       enabled: true
