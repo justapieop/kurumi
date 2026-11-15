@@ -1,0 +1,11 @@
+spring:
+  datasource:
+    generate-unique-name: true
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+
+server:
+  port: 0
