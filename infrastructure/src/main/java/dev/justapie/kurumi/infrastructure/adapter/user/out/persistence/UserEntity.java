@@ -12,6 +12,7 @@ import java.time.LocalDateTime;
 @Table(name = "users")
 @AllArgsConstructor(access = AccessLevel.PRIVATE)
 @Getter
+@NoArgsConstructor
 public class UserEntity {
     @EmbeddedId
     private UserId id;
