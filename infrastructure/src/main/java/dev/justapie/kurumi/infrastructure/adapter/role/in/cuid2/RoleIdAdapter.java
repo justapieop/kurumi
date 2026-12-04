@@ -1,4 +1,4 @@
-package dev.justapie.kurumi.infrastructure.adapter.role.out.cuid2;
+package dev.justapie.kurumi.infrastructure.adapter.role.in.cuid2;
 
 import dev.justapie.kurumi.application.role.ports.in.RoleIdRepository;
 import dev.justapie.kurumi.domain.role.RoleId;
