@@ -1,4 +1,4 @@
-package dev.justapie.kurumi.infrastructure.adapter.user.out.cuid2;
+package dev.justapie.kurumi.infrastructure.adapter.user.in.cuid2;
 
 import dev.justapie.kurumi.application.user.ports.in.UserIdRepository;
 import dev.justapie.kurumi.domain.user.UserId;

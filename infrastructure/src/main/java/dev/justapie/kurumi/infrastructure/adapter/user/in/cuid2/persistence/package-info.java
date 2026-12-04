@@ -1,0 +1,1 @@
+package dev.justapie.kurumi.infrastructure.adapter.user.in.cuid2.persistence;
