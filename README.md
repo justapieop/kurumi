@@ -32,3 +32,27 @@ and a ten-minute default TTL, configurable with `spring.cache.redis.time-to-live
 Cached values use Spring Data Redis's default Java serialization and must be serializable.
 Grant the Redis ACL user access to the cache key prefix and commands used by the application,
 including PING for the rotation probe and SCAN/DEL for whole-cache eviction.
+
+## Token signing and verification
+
+`SignTokenUseCase.signToken(data)` requires the Super permission. It issues ML-DSA-65 JWTs
+with a string `data` claim, issuer `kurumi`, and a five-minute lifetime by default.
+Inject Spring Security's blocking `JwtDecoder` and call `decode(compactToken)` for
+verified claims. Dev and test share one process-local key pair between signer and verifier.
+
+For production, provision the default key using `bao write transit/keys/kurumi-jwt-mldsa type=mldsa-65`.
+Grant Kurumi's AppRole the following capabilities.
+
+```hcl
+path "transit/sign/kurumi-jwt-mldsa" { capabilities = ["update"] }
+path "transit/keys/kurumi-jwt-mldsa" { capabilities = ["read"] }
+```
+
+`kurumi.token.transit-key` selects the key name and `kurumi.token.key-version` selects
+the signing version (default 1). Verifiers match the complete `kid`, such as
+`kurumi-jwt-mldsa:v2`, against public keys read from that fixed Transit metadata path.
+Rotate the key, allow five seconds for verifier caches, then deploy the new signing version.
+Keep older versions available until tokens expire, including Spring's validation clock skew.
+Raising Transit's minimum decryption version also retires earlier versions from Kurumi
+verification after the cache expires. Migrating from RSA requires a new ML-DSA key and
+newly issued tokens. The decoder rejects legacy RS256 tokens.

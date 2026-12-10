@@ -1,0 +1,71 @@
+package dev.justapie.kurumi.bootstrap.rotation;
+
+import dev.justapie.kurumi.bootstrap.MlDsa;
+import java.security.GeneralSecurityException;
+import java.security.KeyFactory;
+import java.security.PublicKey;
+import java.security.spec.EncodedKeySpec;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.regex.Pattern;
+import org.springframework.security.oauth2.jwt.JwtException;
+
+final class TransitPublicKeys {
+    private final String name;
+    private final Pattern kid;
+    private final RotatingDataSource sessions;
+    private final Clock clock;
+    private Instant refreshAt = Instant.MIN;
+    private Map<String, PublicKey> keys = Map.of();
+
+    TransitPublicKeys(String name, RotatingDataSource sessions, Clock clock) {
+        this.name = name;
+        this.kid = Pattern.compile(Pattern.quote(name) + ":v[1-9][0-9]{0,9}");
+        this.sessions = sessions;
+        this.clock = clock;
+    }
+
+    synchronized PublicKey find(String id) {
+        if (!kid.matcher(id).matches()) return null;
+        Instant now = clock.instant();
+        if (!now.isBefore(refreshAt)) {
+            // Bound reads for unknown versions and fail closed if the trusted snapshot cannot be refreshed.
+            refreshAt = now.plusSeconds(5);
+            keys = Map.of();
+            var response = sessions.withVault(vault -> vault.read("transit/keys/" + name));
+            if (response == null) throw new JwtException("Missing Transit key metadata");
+            var metadata = response.getRequiredData();
+            if (!"mldsa-65".equals(metadata.get("type")) || !(metadata.get("keys") instanceof Map<?, ?> versions)) {
+                throw new JwtException("Expected an ML-DSA-65 Transit key");
+            }
+            int minimum = metadata.get("min_decryption_version") instanceof Number n ? n.intValue() : 1;
+            var loaded = new HashMap<String, PublicKey>();
+            for (var entry : versions.entrySet()) {
+                int version = Integer.parseInt(entry.getKey().toString());
+                if (version < minimum) continue;
+                if (!(entry.getValue() instanceof Map<?, ?> details) || !(details.get("public_key") instanceof String raw)) {
+                    throw new JwtException("Missing versioned Transit public key");
+                }
+                loaded.put(name + ":v" + version, decode(raw));
+            }
+            keys = Map.copyOf(loaded);
+        }
+        return keys.get(id);
+    }
+
+    private static PublicKey decode(String encoded) {
+        try {
+            byte[] raw = Base64.getDecoder().decode(encoded);
+            if (raw.length != 1952) throw new JwtException("Invalid ML-DSA-65 public key length");
+            var spec = new EncodedKeySpec(raw) {
+                @Override public String getFormat() { return "RAW"; }
+            };
+            return KeyFactory.getInstance(MlDsa.ALG.getName()).generatePublic(spec);
+        } catch (IllegalArgumentException | GeneralSecurityException e) {
+            throw new JwtException("Invalid Transit public key", e);
+        }
+    }
+}

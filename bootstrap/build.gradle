@@ -10,7 +10,7 @@ dependencies {
     implementation 'org.springframework.vault:spring-vault-core:4.0.3'
     implementation 'com.zaxxer:HikariCP'
     implementation 'org.springframework:spring-jdbc'
-    implementation 'com.nimbusds:nimbus-jose-jwt:10.9.1'
+    implementation 'org.springframework.security:spring-security-oauth2-jose'
     implementation 'redis.clients:jedis'
     implementation 'org.springframework.data:spring-data-redis'
     implementation 'org.springframework.boot:spring-boot-starter-cache'

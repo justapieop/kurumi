@@ -2,11 +2,14 @@ package dev.justapie.kurumi.bootstrap;
 
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JOSEObjectType;
-import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.JWSSigner;
-import com.nimbusds.jose.crypto.RSASSASigner;
-import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
+import java.security.GeneralSecurityException;
+import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import java.security.PublicKey;
+import java.util.function.Function;
+import com.nimbusds.jose.util.Base64URL;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import dev.justapie.kurumi.application.token.ports.in.TokenSigner;
@@ -21,13 +24,20 @@ import org.springframework.context.annotation.Profile;
 
 @Configuration(proxyBeanMethods = false)
 public class TokenSigning {
-    public record SigningKey(String id, JWSSigner signer) {}
+    public record SigningKey(String id, JWSSigner signer, Function<String, PublicKey> verificationKey) {}
 
     @Bean
     @Profile("(dev | test) & !prod")
-    SigningKey localSigningKey() throws JOSEException {
-        var key = new RSAKeyGenerator(2048).keyIDFromThumbprint(true).generate();
-        return new SigningKey(key.getKeyID(), new RSASSASigner(key));
+    SigningKey localSigningKey() throws GeneralSecurityException {
+        var pair = KeyPairGenerator.getInstance(MlDsa.ALG.getName()).generateKeyPair();
+        String kid = Base64URL.encode(MessageDigest.getInstance("SHA-256").digest(pair.getPublic().getEncoded())).toString();
+        return new SigningKey(kid, MlDsa.signer(pair.getPrivate()), id -> kid.equals(id) ? pair.getPublic() : null);
+    }
+
+    @Bean
+    org.springframework.security.oauth2.jwt.JwtDecoder jwtDecoder(SigningKey key,
+            @Value("${kurumi.token.issuer:kurumi}") String issuer) {
+        return MlDsa.decoder(key.verificationKey(), issuer);
     }
 
     @Bean
@@ -36,7 +46,7 @@ public class TokenSigning {
         if (issuer.isBlank() || ttl.compareTo(Duration.ofSeconds(1)) < 0) {
             throw new IllegalArgumentException("Token signing requires an issuer and a TTL of at least one second");
         }
-        var header = new JWSHeader.Builder(JWSAlgorithm.RS256).type(JOSEObjectType.JWT).keyID(key.id()).build();
+        var header = new JWSHeader.Builder(MlDsa.ALG).type(JOSEObjectType.JWT).keyID(key.id()).build();
         return data -> {
             Instant now = Instant.now();
             var claims = new JWTClaimsSet.Builder().issuer(issuer).issueTime(Date.from(now))

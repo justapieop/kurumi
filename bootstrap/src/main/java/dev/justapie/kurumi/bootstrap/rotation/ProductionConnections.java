@@ -109,9 +109,10 @@ class ProductionConnections {
 
     @Bean
     SigningKey transitSigningKey(RotatingDataSource database,
-            @Value("${kurumi.token.transit-key:kurumi-jwt}") String name,
+            @Value("${kurumi.token.transit-key:kurumi-jwt-mldsa}") String name,
             @Value("${kurumi.token.key-version:1}") int version) {
-        return new SigningKey(name + ":v" + version, new TransitSigner(database, name, version));
+        var publicKeys = new TransitPublicKeys(name, database, Clock.systemUTC());
+        return new SigningKey(name + ":v" + version, new TransitSigner(database, name, version), publicKeys::find);
     }
 
     @Bean

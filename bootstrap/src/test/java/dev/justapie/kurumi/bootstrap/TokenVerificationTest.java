@@ -1,0 +1,38 @@
+package dev.justapie.kurumi.bootstrap;
+
+import com.nimbusds.jose.JOSEObjectType;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
+import java.time.Instant;
+import java.util.Date;
+import org.junit.jupiter.api.Test;
+import org.springframework.security.oauth2.jwt.JwtException;
+import static org.junit.jupiter.api.Assertions.*;
+
+class TokenVerificationTest {
+    @Test
+    void requiresTrustedKidIssuerAndValidTimestamps() throws Exception {
+        var config = new TokenSigning();
+        var key = config.localSigningKey();
+        var decoder = config.jwtDecoder(key, "kurumi");
+        Instant now = Instant.now();
+        var valid = new JWTClaimsSet.Builder().issuer("kurumi").expirationTime(Date.from(now.plusSeconds(300))).build();
+        assertEquals("kurumi", decoder.decode(sign(key, key.id(), valid)).getClaimAsString("iss"));
+        assertThrows(JwtException.class, () -> decoder.decode(sign(key, null, valid)));
+        assertThrows(JwtException.class, () -> decoder.decode(sign(key, "other:v1", valid)));
+        for (var invalid : new JWTClaimsSet[] {
+                new JWTClaimsSet.Builder(valid).issuer("different").build(),
+                new JWTClaimsSet.Builder().issuer("kurumi").build(),
+                new JWTClaimsSet.Builder(valid).expirationTime(Date.from(now.minusSeconds(120))).build(),
+                new JWTClaimsSet.Builder(valid).notBeforeTime(Date.from(now.plusSeconds(120))).build()}) {
+            assertThrows(JwtException.class, () -> decoder.decode(sign(key, key.id(), invalid)));
+        }
+    }
+
+    private String sign(TokenSigning.SigningKey key, String kid, JWTClaimsSet claims) throws Exception {
+        var jwt = new SignedJWT(new JWSHeader.Builder(MlDsa.ALG).type(JOSEObjectType.JWT).keyID(kid).build(), claims);
+        jwt.sign(key.signer());
+        return jwt.serialize();
+    }
+}

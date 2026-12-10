@@ -1,8 +1,12 @@
 package dev.justapie.kurumi.bootstrap.rotation;
 
 import java.nio.file.Files;
-import com.nimbusds.jose.crypto.RSASSAVerifier;
-import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
+import com.nimbusds.jose.util.Base64URL;
+import java.security.KeyPairGenerator;
+import java.security.KeyFactory;
+import java.security.spec.EncodedKeySpec;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtException;
 import com.nimbusds.jwt.SignedJWT;
 import dev.justapie.kurumi.application.token.ports.in.TokenSigner;
 import dev.justapie.kurumi.bootstrap.TokenSigning;
@@ -99,7 +103,7 @@ class ProductionConnectionsTest {
                 try (var connection = context.getBean(DataSource.class).getConnection()) {
                     assertEquals("LEASED_USER", connection.getMetaData().getUserName());
                 }
-                verifyTransitToken(context.getBean(TokenSigner.class), vault);
+                verifyTransitToken(context.getBean(TokenSigner.class), context.getBean(JwtDecoder.class), vault);
                 var service = context.getBean(CachedService.class);
                 assertEquals(1, service.load("item"));
                 assertTrue(endpoint.values.containsKey("kurumi::example::item"));
@@ -113,30 +117,49 @@ class ProductionConnectionsTest {
         }
     }
 
-    private static void verifyTransitToken(TokenSigner signer, VaultOperations vault) throws Exception {
-        var key = new RSAKeyGenerator(2048).generate();
-        when(vault.write(eq("transit/sign/kurumi-jwt/sha2-256"), anyMap())).thenAnswer(call -> {
+    private static void verifyTransitToken(TokenSigner signer, JwtDecoder decoder, VaultOperations vault) throws Exception {
+        var generator = KeyPairGenerator.getInstance("ML-DSA-65");
+        var first = generator.generateKeyPair();
+        var second = generator.generateKeyPair();
+        var factory = KeyFactory.getInstance("ML-DSA-65");
+        var versions = Map.of("1", Map.of("public_key", Base64.getEncoder().encodeToString(
+                        factory.getKeySpec(first.getPublic(), EncodedKeySpec.class).getEncoded())),
+                "2", Map.of("public_key", Base64.getEncoder().encodeToString(
+                        factory.getKeySpec(second.getPublic(), EncodedKeySpec.class).getEncoded())));
+        var meta = new VaultResponse();
+        meta.setData(Map.of("type", "mldsa-65", "keys", versions));
+        when(vault.read("transit/keys/kurumi-jwt-mldsa")).thenReturn(meta);
+        when(vault.write(eq("transit/sign/kurumi-jwt-mldsa"), anyMap())).thenAnswer(call -> {
             Map<String, Object> request = call.getArgument(1);
             assertEquals(1, request.get("key_version"));
-            assertEquals("pkcs1v15", request.get("signature_algorithm"));
-            var rsa = Signature.getInstance("SHA256withRSA");
-            rsa.initSign(key.toPrivateKey());
-            rsa.update(Base64.getDecoder().decode((String) request.get("input")));
+            assertEquals(2, request.size());
+            var signature = Signature.getInstance("ML-DSA-65");
+            signature.initSign(first.getPrivate());
+            signature.update(Base64.getDecoder().decode((String) request.get("input")));
             var response = new VaultResponse();
-            response.setData(Map.of("signature", "vault:v1:" + Base64.getEncoder().encodeToString(rsa.sign())));
+            response.setData(Map.of("signature", "vault:v1:" + Base64.getEncoder().encodeToString(signature.sign())));
             return response;
         });
         String data = "{\"iss\":\"other\",\"text\":\"こんにちは\"}";
         var jwt = SignedJWT.parse(signer.sign(data));
-        assertTrue(jwt.verify(new RSASSAVerifier(key.toPublicJWK())));
-        assertEquals("kurumi-jwt:v1", jwt.getHeader().getKeyID());
+        assertEquals(data, decoder.decode(jwt.serialize()).getClaimAsString("data"));
+        var rotatedHeader = new com.nimbusds.jose.JWSHeader.Builder(jwt.getHeader()).keyID("kurumi-jwt-mldsa:v2").build();
+        String input = rotatedHeader.toBase64URL() + "." + jwt.getPayload().toBase64URL();
+        assertThrows(JwtException.class, () -> decoder.decode(input + "." + jwt.getSignature()));
+        var signature = Signature.getInstance("ML-DSA-65");
+        signature.initSign(second.getPrivate());
+        signature.update(input.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        String rotated = input + "." + Base64URL.encode(signature.sign());
+        assertEquals(data, decoder.decode(rotated).getClaimAsString("data"));
+        assertEquals(data, decoder.decode(jwt.serialize()).getClaimAsString("data"));
+        assertEquals("kurumi-jwt-mldsa:v1", jwt.getHeader().getKeyID());
         var claims = jwt.getJWTClaimsSet();
         assertEquals(data, claims.getStringClaim("data"));
         assertEquals("kurumi", claims.getIssuer());
         assertEquals(Duration.ofMinutes(5), Duration.between(claims.getIssueTime().toInstant(), claims.getExpirationTime().toInstant()));
         var wrongVersion = new VaultResponse();
         wrongVersion.setData(Map.of("signature", "vault:v2:AAAA"));
-        doReturn(wrongVersion).when(vault).write(eq("transit/sign/kurumi-jwt/sha2-256"), anyMap());
+        doReturn(wrongVersion).when(vault).write(eq("transit/sign/kurumi-jwt-mldsa"), anyMap());
         assertThrows(IllegalStateException.class, () -> signer.sign(data));
     }
 
