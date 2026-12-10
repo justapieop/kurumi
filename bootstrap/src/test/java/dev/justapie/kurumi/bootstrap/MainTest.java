@@ -1,5 +1,8 @@
 package dev.justapie.kurumi.bootstrap;
 
+import dev.justapie.kurumi.application.role.ports.out.CreateRoleUseCase;
+import dev.justapie.kurumi.infrastructure.common.security.UseCaseAccessDeniedException;
+
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -8,11 +11,14 @@ import java.time.Duration;
 
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.ActiveProfiles;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -21,6 +27,16 @@ class MainTest {
 
     @LocalServerPort
     private int port;
+
+    @Autowired
+    private CreateRoleUseCase createRole;
+
+    @Test
+    void registeredRoleUseCaseChecksSecurityBeforeInvokingItsService() {
+        var denial = assertThrows(UseCaseAccessDeniedException.class,
+                () -> createRole.createNewRole("Unexpected role", null, true));
+        assertEquals(UseCaseAccessDeniedException.Reason.AUTHENTICATION_REQUIRED, denial.reason());
+    }
 
     @ParameterizedTest
     @ValueSource(strings = {"/actuator/health", "/actuator/health/liveness", "/actuator/health/readiness"})

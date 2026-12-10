@@ -1,6 +1,8 @@
 package dev.justapie.kurumi.infrastructure.common.security;
 
-public final class UseCaseAccessDeniedException extends RuntimeException {
+import org.springframework.security.authorization.AuthorizationDeniedException;
+
+public final class UseCaseAccessDeniedException extends AuthorizationDeniedException {
     public enum Reason {
         AUTHENTICATION_REQUIRED,
         INSUFFICIENT_PERMISSION

@@ -5,22 +5,37 @@ import dev.justapie.kurumi.application.annotations.RequireAuthentication;
 import dev.justapie.kurumi.application.annotations.RequirePermission;
 import dev.justapie.kurumi.domain.role.Permission;
 import dev.justapie.kurumi.domain.role.Role;
+import org.aopalliance.intercept.MethodInvocation;
+import org.springframework.aop.Pointcut;
+import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
+import org.springframework.security.authentication.AuthenticationTrustResolver;
+import org.springframework.security.authentication.AuthenticationTrustResolverImpl;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.authorization.AuthorizationManager;
+import org.springframework.security.authorization.AuthorizationResult;
+import org.springframework.security.authorization.method.AuthorizationManagerBeforeMethodInterceptor;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 
-import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
-import java.lang.reflect.Proxy;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 import static dev.justapie.kurumi.infrastructure.common.security.UseCaseAccessDeniedException.Reason.AUTHENTICATION_REQUIRED;
 import static dev.justapie.kurumi.infrastructure.common.security.UseCaseAccessDeniedException.Reason.INSUFFICIENT_PERMISSION;
 
 public final class UseCaseAuthorization {
-    private final ScopedValue<CallerAccess> currentCaller = ScopedValue.newInstance();
+    private static final AuthorizationDecision GRANTED = new AuthorizationDecision(true);
+    private static final AuthorizationDecision DENIED = new AuthorizationDecision(false);
+    private final AuthenticationTrustResolver trustResolver = new AuthenticationTrustResolverImpl();
 
     /**
      * Trusted entry adapters call this after authenticating the caller and resolving their role.
@@ -29,8 +44,16 @@ public final class UseCaseAuthorization {
      */
     public <T, X extends Throwable> T executeAsAuthenticated(
             Optional<Role> role, ScopedValue.CallableOp<T, X> operation) throws X {
-        return ScopedValue.where(currentCaller, new CallerAccess(Objects.requireNonNull(role)))
-                .call(operation);
+        var previous = SecurityContextHolder.getContext();
+        var context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
+                new KurumiPrincipal(role), null, List.of()));
+        SecurityContextHolder.setContext(context);
+        try {
+            return operation.call();
+        } finally {
+            SecurityContextHolder.setContext(previous);
+        }
     }
 
     public <T> T protect(Class<T> port, T delegate) {
@@ -46,39 +69,43 @@ public final class UseCaseAuthorization {
             policies.put(method, AccessPolicy.from(method));
         }
 
-        Object proxy = Proxy.newProxyInstance(port.getClassLoader(), new Class<?>[]{port},
-                (instance, method, args) -> {
-                    if (method.getDeclaringClass() == Object.class) {
-                        return switch (method.getName()) {
-                            case "equals" -> instance == args[0];
-                            case "hashCode" -> System.identityHashCode(instance);
-                            default -> "Guarded " + port.getName();
-                        };
-                    }
-                    authorize(Objects.requireNonNull(policies.get(method)));
-                    try {
-                        return method.invoke(delegate, args);
-                    } catch (InvocationTargetException exception) {
-                        throw exception.getCause();
-                    }
-                });
-        return port.cast(proxy);
+        AuthorizationManager<MethodInvocation> manager = (authentication, invocation) -> {
+            Method method = invocation.getMethod();
+            if (method.getDeclaringClass() == Object.class) {
+                return GRANTED;
+            }
+            AccessPolicy policy = policies.get(method);
+            return policy == null ? DENIED : authorize(authentication, policy);
+        };
+        var proxy = new ProxyFactory();
+        proxy.setInterfaces(port);
+        proxy.setTarget(delegate);
+        proxy.setOpaque(true);
+        proxy.addAdvisor(new AuthorizationManagerBeforeMethodInterceptor(Pointcut.TRUE, manager));
+        return port.cast(proxy.getProxy(port.getClassLoader()));
     }
 
-    private void authorize(AccessPolicy policy) {
+    private AuthorizationResult authorize(Supplier<? extends Authentication> authentication, AccessPolicy policy) {
         if (policy.allowAnonymous()) {
-            return;
+            return GRANTED;
         }
-        if (!currentCaller.isBound()) {
-            throw new UseCaseAccessDeniedException(AUTHENTICATION_REQUIRED);
+        Authentication caller;
+        try {
+            caller = authentication.get();
+        } catch (AuthenticationCredentialsNotFoundException exception) {
+            return new UseCaseAccessDeniedException(AUTHENTICATION_REQUIRED);
+        }
+        if (!trustResolver.isAuthenticated(caller)) {
+            return new UseCaseAccessDeniedException(AUTHENTICATION_REQUIRED);
         }
 
-        CallerAccess caller = currentCaller.get();
         for (Permission permission : policy.permissions()) {
-            if (!caller.hasPermission(permission)) {
-                throw new UseCaseAccessDeniedException(INSUFFICIENT_PERMISSION);
+            if (!(caller.getPrincipal() instanceof KurumiPrincipal principal)
+                    || !principal.hasPermission(permission)) {
+                return new UseCaseAccessDeniedException(INSUFFICIENT_PERMISSION);
             }
         }
+        return GRANTED;
     }
 
     private record AccessPolicy(boolean allowAnonymous, Permission[] permissions) {
@@ -99,12 +126,13 @@ public final class UseCaseAuthorization {
         }
     }
 
-    private static final class CallerAccess {
+    /** The role resolved by the trusted authentication adapter for the current request. */
+    public static final class KurumiPrincipal {
         private final Optional<Role> role;
         private final Map<Permission, Boolean> decisions = new EnumMap<>(Permission.class);
 
-        private CallerAccess(Optional<Role> role) {
-            this.role = role;
+        public KurumiPrincipal(Optional<Role> role) {
+            this.role = Objects.requireNonNull(role);
         }
 
         private synchronized boolean hasPermission(Permission permission) {

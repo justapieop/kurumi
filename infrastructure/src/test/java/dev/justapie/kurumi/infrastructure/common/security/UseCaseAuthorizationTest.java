@@ -6,15 +6,32 @@ import dev.justapie.kurumi.application.annotations.RequirePermission;
 import dev.justapie.kurumi.domain.role.Permission;
 import dev.justapie.kurumi.domain.role.Role;
 import dev.justapie.kurumi.domain.role.RoleId;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestFactory;
+import org.springframework.beans.factory.BeanCreationException;
+import org.springframework.beans.factory.annotation.AnnotatedBeanDefinition;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.annotation.ClassPathScanningCandidateComponentProvider;
+import org.springframework.core.type.filter.RegexPatternTypeFilter;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.AuthorityUtils;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.util.ClassUtils;
 
+import java.lang.reflect.Proxy;
 import java.util.BitSet;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import static dev.justapie.kurumi.infrastructure.common.security.UseCaseAccessDeniedException.Reason.AUTHENTICATION_REQUIRED;
 import static dev.justapie.kurumi.infrastructure.common.security.UseCaseAccessDeniedException.Reason.INSUFFICIENT_PERMISSION;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 public class UseCaseAuthorizationTest {
@@ -37,7 +54,28 @@ public class UseCaseAuthorizationTest {
         String execute();
     }
 
+    public interface ConflictingUseCase {
+        @AllowAnonymous
+        @RequireAuthentication
+        String execute();
+    }
+
+    public interface EmptyPermissionsUseCase {
+        @RequirePermission({})
+        String execute();
+    }
+
+    public interface MultiPermissionUseCase {
+        @RequirePermission({Permission.RoleCreate, Permission.RoleDelete})
+        String execute();
+    }
+
     private final UseCaseAuthorization authorization = new UseCaseAuthorization();
+
+    @AfterEach
+    void clearSecurityContext() {
+        SecurityContextHolder.clearContext();
+    }
 
     @Test
     void anonymousCallsCanOnlyEnterPublicUseCases() {
@@ -47,7 +85,16 @@ public class UseCaseAuthorizationTest {
         assertEquals("public", publicUseCase.execute());
         assertEquals(AUTHENTICATION_REQUIRED,
                 assertThrows(UseCaseAccessDeniedException.class, authenticated::execute).reason());
-        assertEquals("signed in", authorization.executeAsAuthenticated(Optional.empty(), authenticated::execute));
+        var context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(new AnonymousAuthenticationToken(
+                "test", "anonymous", AuthorityUtils.createAuthorityList("ROLE_ANONYMOUS")));
+        SecurityContextHolder.setContext(context);
+        assertEquals(AUTHENTICATION_REQUIRED,
+                assertThrows(UseCaseAccessDeniedException.class, authenticated::execute).reason());
+
+        context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
+                new UseCaseAuthorization.KurumiPrincipal(Optional.empty()), null, AuthorityUtils.NO_AUTHORITIES));
+        assertEquals("signed in", authenticated.execute());
     }
 
     @Test
@@ -77,8 +124,71 @@ public class UseCaseAuthorizationTest {
     }
 
     @Test
-    void rejectsUseCasesWithNoDeclaredAccessPolicy() {
+    void rejectsInvalidAccessPolicies() {
         assertThrows(IllegalArgumentException.class,
                 () -> authorization.protect(UnclassifiedUseCase.class, () -> "unclassified"));
+        assertThrows(IllegalArgumentException.class,
+                () -> authorization.protect(ConflictingUseCase.class, () -> "conflicting"));
+        assertThrows(IllegalArgumentException.class,
+                () -> authorization.protect(EmptyPermissionsUseCase.class, () -> "empty"));
+    }
+
+    @Test
+    void missingAccessPolicyPreventsContextStartup() {
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.registerBean(UnclassifiedUseCase.class,
+                    () -> authorization.protect(UnclassifiedUseCase.class, () -> "unclassified"));
+
+            var failure = assertThrows(BeanCreationException.class, context::refresh);
+            assertEquals(IllegalArgumentException.class, failure.getMostSpecificCause().getClass());
+        }
+    }
+
+    @Test
+    void checksEveryPermissionAndItsPrerequisites() throws Exception {
+        var useCase = authorization.protect(MultiPermissionUseCase.class, () -> "authorized");
+        var withoutPrerequisite = role(true, Permission.RoleCreate, Permission.RoleDelete);
+        var missingPermission = role(true, Permission.RoleRead, Permission.RoleCreate);
+        var inactiveAdmin = role(false, Permission.Super);
+        var allowed = role(true, Permission.RoleRead, Permission.RoleCreate, Permission.RoleDelete);
+
+        for (Role role : new Role[]{withoutPrerequisite, missingPermission, inactiveAdmin}) {
+            assertEquals(INSUFFICIENT_PERMISSION, assertThrows(UseCaseAccessDeniedException.class,
+                    () -> authorization.executeAsAuthenticated(Optional.of(role), useCase::execute)).reason());
+        }
+        assertEquals("authorized", authorization.executeAsAuthenticated(Optional.of(allowed), useCase::execute));
+    }
+
+    @TestFactory
+    Stream<DynamicTest> everyApplicationUseCaseDeclaresAnExplicitAccessPolicy() {
+        var scanner = new ClassPathScanningCandidateComponentProvider(false) {
+            @Override
+            protected boolean isCandidateComponent(AnnotatedBeanDefinition bean) {
+                return bean.getMetadata().isIndependent() && bean.getMetadata().isInterface();
+            }
+        };
+        scanner.addIncludeFilter(new RegexPatternTypeFilter(Pattern.compile(".*\\.ports\\.out\\..+")));
+        var ports = scanner.findCandidateComponents("dev.justapie.kurumi.application");
+        assertFalse(ports.isEmpty(), "No application use-case interfaces were discovered");
+
+        return ports.stream().map(port -> DynamicTest.dynamicTest(port.getBeanClassName(), () ->
+                validatePort(ClassUtils.resolveClassName(port.getBeanClassName(), getClass().getClassLoader()))));
+    }
+
+    private <T> void validatePort(Class<T> port) {
+        var delegate = Proxy.newProxyInstance(port.getClassLoader(), new Class<?>[]{port},
+                (proxy, method, args) -> {
+                    throw new AssertionError("Validation must not invoke the use case");
+                });
+        authorization.protect(port, port.cast(delegate));
+    }
+
+    private Role role(boolean active, Permission... permissions) throws Exception {
+        var bits = new BitSet();
+        for (Permission permission : permissions) {
+            bits.set(permission.ordinal());
+        }
+        return Role.builder().id(new RoleId("role")).name("Test role")
+                .active(active).permission(bits).build();
     }
 }
