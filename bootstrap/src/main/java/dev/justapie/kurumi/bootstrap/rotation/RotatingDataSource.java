@@ -11,6 +11,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Supplier;
+import java.util.function.Function;
+import org.springframework.vault.core.VaultOperations;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.datasource.AbstractDataSource;
@@ -30,7 +32,7 @@ final class RotatingDataSource extends AbstractDataSource implements AutoCloseab
         final HikariDataSource pool;
         final OpenBaoSessions.Session session;
         final Instant rotateAt;
-        int pendingBorrows;
+        int activeAcquisitions;
 
         Generation(HikariDataSource pool, OpenBaoSessions.Session session, Instant rotateAt) {
             this.pool = pool;
@@ -50,6 +52,29 @@ final class RotatingDataSource extends AbstractDataSource implements AutoCloseab
 
     OpenBaoSessions.Session session() {
         return current.session;
+    }
+
+    <T> T withVault(Function<VaultOperations, T> operation) {
+        Generation selected = acquire();
+        if (selected == null) throw new IllegalStateException("OpenBao session closed");
+        try {
+            return operation.apply(selected.session.vault());
+        } finally {
+            release(selected);
+        }
+    }
+
+    private Generation acquire() {
+        synchronized (routing) {
+            if (current != null) current.activeAcquisitions++;
+            return current;
+        }
+    }
+
+    private void release(Generation selected) {
+        synchronized (routing) {
+            selected.activeAcquisitions--;
+        }
     }
 
     private Generation prepare() throws SQLException {
@@ -79,18 +104,12 @@ final class RotatingDataSource extends AbstractDataSource implements AutoCloseab
 
     @Override
     public Connection getConnection() throws SQLException {
-        Generation selected;
-        synchronized (routing) {
-            selected = current;
-            if (selected == null) throw new SQLException("Datasource closed");
-            selected.pendingBorrows++;
-        }
+        Generation selected = acquire();
+        if (selected == null) throw new SQLException("Datasource closed");
         try {
             return selected.pool.getConnection();
         } finally {
-            synchronized (routing) {
-                selected.pendingBorrows--;
-            }
+            release(selected);
         }
     }
 
@@ -116,7 +135,7 @@ final class RotatingDataSource extends AbstractDataSource implements AutoCloseab
         }
         retired.removeIf(generation -> {
             synchronized (routing) {
-                if (generation.pendingBorrows != 0 || generation.pool.getHikariPoolMXBean().getActiveConnections() != 0)
+                if (generation.activeAcquisitions != 0 || generation.pool.getHikariPoolMXBean().getActiveConnections() != 0)
                     return false;
             }
             dispose(generation);

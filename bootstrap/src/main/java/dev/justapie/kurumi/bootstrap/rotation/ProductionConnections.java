@@ -1,6 +1,7 @@
 package dev.justapie.kurumi.bootstrap.rotation;
 
 import com.zaxxer.hikari.HikariConfig;
+import dev.justapie.kurumi.bootstrap.TokenSigning.SigningKey;
 import org.springframework.cache.annotation.EnableCaching;
 import org.springframework.data.redis.cache.BatchStrategies;
 import org.springframework.data.redis.cache.RedisCacheConfiguration;
@@ -104,6 +105,13 @@ class ProductionConnections {
                 probe.destroy();
             }
         }
+    }
+
+    @Bean
+    SigningKey transitSigningKey(RotatingDataSource database,
+            @Value("${kurumi.token.transit-key:kurumi-jwt}") String name,
+            @Value("${kurumi.token.key-version:1}") int version) {
+        return new SigningKey(name + ":v" + version, new TransitSigner(database, name, version));
     }
 
     @Bean

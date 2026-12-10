@@ -1,6 +1,14 @@
 package dev.justapie.kurumi.bootstrap;
 
 import dev.justapie.kurumi.application.role.ports.out.CreateRoleUseCase;
+import dev.justapie.kurumi.application.token.ports.out.SignTokenUseCase;
+import dev.justapie.kurumi.domain.role.Permission;
+import dev.justapie.kurumi.domain.role.Role;
+import dev.justapie.kurumi.domain.role.RoleId;
+import dev.justapie.kurumi.infrastructure.common.security.UseCaseAuthorization;
+import com.nimbusds.jwt.SignedJWT;
+import java.util.BitSet;
+import java.util.Optional;
 import dev.justapie.kurumi.infrastructure.common.security.UseCaseAccessDeniedException;
 
 import java.net.URI;
@@ -30,6 +38,19 @@ class MainTest {
 
     @Autowired
     private CreateRoleUseCase createRole;
+
+    @Test
+    void onlySuperMayIssueTokens(@Autowired SignTokenUseCase tokens, @Autowired UseCaseAuthorization authorization)
+            throws Exception {
+        assertThrows(UseCaseAccessDeniedException.class, () -> tokens.signToken("example"));
+        assertThrows(UseCaseAccessDeniedException.class, () ->
+                authorization.executeAsAuthenticated(Optional.empty(), () -> tokens.signToken("example")));
+        var permissions = new BitSet();
+        permissions.set(Permission.Super.ordinal());
+        var role = Role.builder().id(new RoleId("super")).name("super").active(true).permission(permissions).build();
+        var compact = authorization.executeAsAuthenticated(Optional.of(role), () -> tokens.signToken("example"));
+        assertEquals("example", SignedJWT.parse(compact).getJWTClaimsSet().getStringClaim("data"));
+    }
 
     @Test
     void registeredRoleUseCaseChecksSecurityBeforeInvokingItsService() {

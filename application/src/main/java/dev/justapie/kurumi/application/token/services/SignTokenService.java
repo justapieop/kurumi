@@ -10,7 +10,6 @@ public class SignTokenService implements SignTokenUseCase {
 
     @Override
     public String signToken(String data) {
-        //byte[] signedBytes = this.tokenSigner.sign(Byte.parseByte(data));
-        return "";
+        return tokenSigner.sign(data);
     }
 }

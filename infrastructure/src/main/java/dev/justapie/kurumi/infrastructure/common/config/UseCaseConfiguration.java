@@ -4,6 +4,9 @@ import dev.justapie.kurumi.application.role.ports.in.RoleIdRepository;
 import dev.justapie.kurumi.application.role.ports.in.RoleRepository;
 import dev.justapie.kurumi.application.role.ports.out.CreateRoleUseCase;
 import dev.justapie.kurumi.application.role.services.CreateRoleService;
+import dev.justapie.kurumi.application.token.ports.in.TokenSigner;
+import dev.justapie.kurumi.application.token.ports.out.SignTokenUseCase;
+import dev.justapie.kurumi.application.token.services.SignTokenService;
 import dev.justapie.kurumi.application.user.ports.in.UserIdRepository;
 import dev.justapie.kurumi.application.user.ports.in.UserRepository;
 import dev.justapie.kurumi.application.user.ports.out.CreateUserUseCase;
@@ -18,6 +21,12 @@ class UseCaseConfiguration {
     @Bean
     UseCaseAuthorization useCaseAuthorization() {
         return new UseCaseAuthorization();
+    }
+
+    @Bean
+    @Lazy(false)
+    SignTokenUseCase signTokenUseCase(UseCaseAuthorization authorization, TokenSigner signer) {
+        return authorization.protect(SignTokenUseCase.class, new SignTokenService(signer));
     }
 
     @Bean

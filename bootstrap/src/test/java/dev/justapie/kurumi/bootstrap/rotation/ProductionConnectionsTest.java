@@ -1,6 +1,12 @@
 package dev.justapie.kurumi.bootstrap.rotation;
 
 import java.nio.file.Files;
+import com.nimbusds.jose.crypto.RSASSAVerifier;
+import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
+import com.nimbusds.jwt.SignedJWT;
+import dev.justapie.kurumi.application.token.ports.in.TokenSigner;
+import dev.justapie.kurumi.bootstrap.TokenSigning;
+import java.security.Signature;
 import java.nio.file.Path;
 import java.sql.DriverManager;
 import java.time.Clock;
@@ -82,7 +88,7 @@ class ProductionConnectionsTest {
         try (var admin = DriverManager.getConnection(url, "sa", ""); var sql = admin.createStatement();
              var endpoint = new RedisRotationTest.RedisEndpoint()) {
             sql.execute("create user leased_user password 'pw'");
-            try (var context = new SpringApplicationBuilder(ProductionConnections.class, SessionsFixture.class)
+            try (var context = new SpringApplicationBuilder(ProductionConnections.class, TokenSigning.class, SessionsFixture.class)
                     .web(WebApplicationType.NONE)
                     .initializers(ctx -> ctx.getBeanFactory().registerSingleton("testVault", vault))
                     .run("--spring.profiles.active=prod", "--OPENBAO_ENVIRONMENT=prod", "--DB_URL=" + url,
@@ -93,6 +99,7 @@ class ProductionConnectionsTest {
                 try (var connection = context.getBean(DataSource.class).getConnection()) {
                     assertEquals("LEASED_USER", connection.getMetaData().getUserName());
                 }
+                verifyTransitToken(context.getBean(TokenSigner.class), vault);
                 var service = context.getBean(CachedService.class);
                 assertEquals(1, service.load("item"));
                 assertTrue(endpoint.values.containsKey("kurumi::example::item"));
@@ -104,6 +111,33 @@ class ProductionConnectionsTest {
                 assertEquals(2, service.load("item"));
             }
         }
+    }
+
+    private static void verifyTransitToken(TokenSigner signer, VaultOperations vault) throws Exception {
+        var key = new RSAKeyGenerator(2048).generate();
+        when(vault.write(eq("transit/sign/kurumi-jwt/sha2-256"), anyMap())).thenAnswer(call -> {
+            Map<String, Object> request = call.getArgument(1);
+            assertEquals(1, request.get("key_version"));
+            assertEquals("pkcs1v15", request.get("signature_algorithm"));
+            var rsa = Signature.getInstance("SHA256withRSA");
+            rsa.initSign(key.toPrivateKey());
+            rsa.update(Base64.getDecoder().decode((String) request.get("input")));
+            var response = new VaultResponse();
+            response.setData(Map.of("signature", "vault:v1:" + Base64.getEncoder().encodeToString(rsa.sign())));
+            return response;
+        });
+        String data = "{\"iss\":\"other\",\"text\":\"こんにちは\"}";
+        var jwt = SignedJWT.parse(signer.sign(data));
+        assertTrue(jwt.verify(new RSASSAVerifier(key.toPublicJWK())));
+        assertEquals("kurumi-jwt:v1", jwt.getHeader().getKeyID());
+        var claims = jwt.getJWTClaimsSet();
+        assertEquals(data, claims.getStringClaim("data"));
+        assertEquals("kurumi", claims.getIssuer());
+        assertEquals(Duration.ofMinutes(5), Duration.between(claims.getIssueTime().toInstant(), claims.getExpirationTime().toInstant()));
+        var wrongVersion = new VaultResponse();
+        wrongVersion.setData(Map.of("signature", "vault:v2:AAAA"));
+        doReturn(wrongVersion).when(vault).write(eq("transit/sign/kurumi-jwt/sha2-256"), anyMap());
+        assertThrows(IllegalStateException.class, () -> signer.sign(data));
     }
 
     private static Versioned<Map<String, Object>> redisSecret(int version, String password) {
