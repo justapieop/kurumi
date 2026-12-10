@@ -14,8 +14,9 @@ class TokenVerificationTest {
     @Test
     void requiresTrustedKidIssuerAndValidTimestamps() throws Exception {
         var config = new TokenSigning();
-        var key = config.localSigningKey();
-        var decoder = config.jwtDecoder(key, "kurumi");
+        var keys = config.localSigningKey();
+        var key = keys.current().get();
+        var decoder = config.jwtDecoder(keys, "kurumi");
         Instant now = Instant.now();
         var valid = new JWTClaimsSet.Builder().issuer("kurumi").expirationTime(Date.from(now.plusSeconds(300))).build();
         assertEquals("kurumi", decoder.decode(sign(key, key.id(), valid)).getClaimAsString("iss"));

@@ -41,6 +41,14 @@ Inject Spring Security's blocking `JwtDecoder` and call `decode(compactToken)` f
 verified claims. Dev and test share one process-local key pair between signer and verifier.
 
 For production, provision the default key using `bao write transit/keys/kurumi-jwt-mldsa type=mldsa-65`.
+To enable automatic rotation on an existing key, run the following as an OpenBao operator.
+This example rotates every 30 days.
+
+```powershell
+bao write transit/keys/kurumi-jwt-mldsa/config auto_rotate_period=720h
+bao read -field=auto_rotate_period transit/keys/kurumi-jwt-mldsa
+```
+
 Grant Kurumi's AppRole the following capabilities.
 
 ```hcl
@@ -48,10 +56,12 @@ path "transit/sign/kurumi-jwt-mldsa" { capabilities = ["update"] }
 path "transit/keys/kurumi-jwt-mldsa" { capabilities = ["read"] }
 ```
 
-`kurumi.token.transit-key` selects the key name and `kurumi.token.key-version` selects
-the signing version (default 1). Verifiers match the complete `kid`, such as
+`kurumi.token.transit-key` selects the key name. Kurumi follows OpenBao's
+`latest_version` using a five-second metadata cache. Each signature request and its
+JWT header use the same version even when rotation occurs during issuance.
+Verifiers match the complete `kid`, such as
 `kurumi-jwt-mldsa:v2`, against public keys read from that fixed Transit metadata path.
-Rotate the key, allow five seconds for verifier caches, then deploy the new signing version.
+OpenBao creates new versions on its schedule, and running Kurumi instances pick them up automatically.
 Keep older versions available until tokens expire, including Spring's validation clock skew.
 Raising Transit's minimum decryption version also retires earlier versions from Kurumi
 verification after the cache expires. Migrating from RSA requires a new ML-DSA key and

@@ -2,6 +2,7 @@ package dev.justapie.kurumi.bootstrap.rotation;
 
 import com.zaxxer.hikari.HikariConfig;
 import dev.justapie.kurumi.bootstrap.TokenSigning.SigningKey;
+import dev.justapie.kurumi.bootstrap.TokenSigning.TokenKeys;
 import org.springframework.cache.annotation.EnableCaching;
 import org.springframework.data.redis.cache.BatchStrategies;
 import org.springframework.data.redis.cache.RedisCacheConfiguration;
@@ -108,11 +109,14 @@ class ProductionConnections {
     }
 
     @Bean
-    SigningKey transitSigningKey(RotatingDataSource database,
-            @Value("${kurumi.token.transit-key:kurumi-jwt-mldsa}") String name,
-            @Value("${kurumi.token.key-version:1}") int version) {
+    TokenKeys transitSigningKey(RotatingDataSource database,
+            @Value("${kurumi.token.transit-key:kurumi-jwt-mldsa}") String name) {
+        if (!name.matches("[A-Za-z0-9_-]+")) throw new IllegalArgumentException("Invalid Transit signing key name");
         var publicKeys = new TransitPublicKeys(name, database, Clock.systemUTC());
-        return new SigningKey(name + ":v" + version, new TransitSigner(database, name, version), publicKeys::find);
+        return new TokenKeys(() -> {
+            int version = publicKeys.latestSigningVersion();
+            return new SigningKey(name + ":v" + version, new TransitSigner(database, name, version));
+        }, publicKeys::find);
     }
 
     @Bean

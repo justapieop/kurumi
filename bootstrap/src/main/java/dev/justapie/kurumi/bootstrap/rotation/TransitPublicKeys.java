@@ -19,6 +19,8 @@ final class TransitPublicKeys {
     private final RotatingDataSource sessions;
     private final Clock clock;
     private Instant refreshAt = Instant.MIN;
+    private int latestVersion;
+    private boolean refreshedOnMiss;
     private Map<String, PublicKey> keys = Map.of();
 
     TransitPublicKeys(String name, RotatingDataSource sessions, Clock clock) {
@@ -32,28 +34,48 @@ final class TransitPublicKeys {
         if (!kid.matcher(id).matches()) return null;
         Instant now = clock.instant();
         if (!now.isBefore(refreshAt)) {
-            // Bound reads for unknown versions and fail closed if the trusted snapshot cannot be refreshed.
-            refreshAt = now.plusSeconds(5);
-            keys = Map.of();
-            var response = sessions.withVault(vault -> vault.read("transit/keys/" + name));
-            if (response == null) throw new JwtException("Missing Transit key metadata");
-            var metadata = response.getRequiredData();
-            if (!"mldsa-65".equals(metadata.get("type")) || !(metadata.get("keys") instanceof Map<?, ?> versions)) {
-                throw new JwtException("Expected an ML-DSA-65 Transit key");
-            }
-            int minimum = metadata.get("min_decryption_version") instanceof Number n ? n.intValue() : 1;
-            var loaded = new HashMap<String, PublicKey>();
-            for (var entry : versions.entrySet()) {
-                int version = Integer.parseInt(entry.getKey().toString());
-                if (version < minimum) continue;
-                if (!(entry.getValue() instanceof Map<?, ?> details) || !(details.get("public_key") instanceof String raw)) {
-                    throw new JwtException("Missing versioned Transit public key");
-                }
-                loaded.put(name + ":v" + version, decode(raw));
-            }
-            keys = Map.copyOf(loaded);
+            refresh(now, false);
+        } else if (!keys.containsKey(id) && !keys.isEmpty() && !refreshedOnMiss) {
+            // A peer may already be signing with a new version. Bound extra reads for unknown kids.
+            refresh(now, true);
         }
         return keys.get(id);
+    }
+
+    synchronized int latestSigningVersion() {
+        Instant now = clock.instant();
+        if (!now.isBefore(refreshAt)) refresh(now, false);
+        if (latestVersion == 0) throw new JwtException("No usable Transit signing version");
+        return latestVersion;
+    }
+
+    private void refresh(Instant now, boolean onMiss) {
+        refreshAt = now.plusSeconds(5);
+        refreshedOnMiss = onMiss;
+        keys = Map.of();
+        latestVersion = 0;
+        var response = sessions.withVault(vault -> vault.read("transit/keys/" + name));
+        if (response == null) throw new JwtException("Missing Transit key metadata");
+        var metadata = response.getRequiredData();
+        if (!"mldsa-65".equals(metadata.get("type")) || !(metadata.get("keys") instanceof Map<?, ?> versions)) {
+            throw new JwtException("Expected an ML-DSA-65 Transit key");
+        }
+        int minimum = metadata.get("min_decryption_version") instanceof Number n ? n.intValue() : 1;
+        var loaded = new HashMap<String, PublicKey>();
+        for (var entry : versions.entrySet()) {
+            int version = Integer.parseInt(entry.getKey().toString());
+            if (version < minimum) continue;
+            if (!(entry.getValue() instanceof Map<?, ?> details) || !(details.get("public_key") instanceof String raw)) {
+                throw new JwtException("Missing versioned Transit public key");
+            }
+            loaded.put(name + ":v" + version, decode(raw));
+        }
+        if (!(metadata.get("latest_version") instanceof Number latest) || latest.intValue() < 1
+                || !loaded.containsKey(name + ":v" + latest.intValue())) {
+            throw new JwtException("Missing latest Transit signing key");
+        }
+        keys = Map.copyOf(loaded);
+        latestVersion = latest.intValue();
     }
 
     private static PublicKey decode(String encoded) {

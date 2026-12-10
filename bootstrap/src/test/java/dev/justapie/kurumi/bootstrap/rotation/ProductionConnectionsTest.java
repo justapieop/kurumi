@@ -127,22 +127,27 @@ class ProductionConnectionsTest {
                 "2", Map.of("public_key", Base64.getEncoder().encodeToString(
                         factory.getKeySpec(second.getPublic(), EncodedKeySpec.class).getEncoded())));
         var meta = new VaultResponse();
-        meta.setData(Map.of("type", "mldsa-65", "keys", versions));
+        meta.setData(Map.of("type", "mldsa-65", "latest_version", 1, "keys", Map.of("1", versions.get("1"))));
         when(vault.read("transit/keys/kurumi-jwt-mldsa")).thenReturn(meta);
         when(vault.write(eq("transit/sign/kurumi-jwt-mldsa"), anyMap())).thenAnswer(call -> {
             Map<String, Object> request = call.getArgument(1);
-            assertEquals(1, request.get("key_version"));
+            int version = (int) request.get("key_version");
+            assertTrue(version == 1 || version == 2);
             assertEquals(2, request.size());
             var signature = Signature.getInstance("ML-DSA-65");
-            signature.initSign(first.getPrivate());
+            signature.initSign(version == 1 ? first.getPrivate() : second.getPrivate());
             signature.update(Base64.getDecoder().decode((String) request.get("input")));
             var response = new VaultResponse();
-            response.setData(Map.of("signature", "vault:v1:" + Base64.getEncoder().encodeToString(signature.sign())));
+            response.setData(Map.of("signature", "vault:v" + version + ":" + Base64.getEncoder().encodeToString(signature.sign())));
             return response;
         });
         String data = "{\"iss\":\"other\",\"text\":\"こんにちは\"}";
         var jwt = SignedJWT.parse(signer.sign(data));
         assertEquals(data, decoder.decode(jwt.serialize()).getClaimAsString("data"));
+        meta.setData(Map.of("type", "mldsa-65", "latest_version", 2, "keys", versions));
+        var issued = await().atMost(Duration.ofSeconds(10)).until(() -> SignedJWT.parse(signer.sign(data)),
+                token -> token.getHeader().getKeyID().equals("kurumi-jwt-mldsa:v2"));
+        assertEquals(data, decoder.decode(issued.serialize()).getClaimAsString("data"));
         var rotatedHeader = new com.nimbusds.jose.JWSHeader.Builder(jwt.getHeader()).keyID("kurumi-jwt-mldsa:v2").build();
         String input = rotatedHeader.toBase64URL() + "." + jwt.getPayload().toBase64URL();
         assertThrows(JwtException.class, () -> decoder.decode(input + "." + jwt.getSignature()));
@@ -158,7 +163,7 @@ class ProductionConnectionsTest {
         assertEquals("kurumi", claims.getIssuer());
         assertEquals(Duration.ofMinutes(5), Duration.between(claims.getIssueTime().toInstant(), claims.getExpirationTime().toInstant()));
         var wrongVersion = new VaultResponse();
-        wrongVersion.setData(Map.of("signature", "vault:v2:AAAA"));
+        wrongVersion.setData(Map.of("signature", "vault:v1:AAAA"));
         doReturn(wrongVersion).when(vault).write(eq("transit/sign/kurumi-jwt-mldsa"), anyMap());
         assertThrows(IllegalStateException.class, () -> signer.sign(data));
     }
