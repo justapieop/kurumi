@@ -1,11 +1,26 @@
 spring:
+  cloud:
+    vault:
+      host: ${OPENBAO_HOST:localhost}
+      port: ${OPENBAO_PORT:8200}
+      scheme: https
+      authentication: APPROLE
+      app-role:
+        role-id: ${OPENBAO_ROLE_ID}
+      ssl:
+        trust-store: ${OPENBAO_CA_RESOURCE}
+        trust-store-type: PEM
+      fail-fast: true
+      kv:
+        enabled: false
+      database:
+        enabled: true
+        role: ${OPENBAO_DATABASE_ROLE:kurumi-postgres}
   threads:
     virtual:
       enabled: true
   application:
     name: suzuka
-  config:
-    import: "optional:file:./.env[.properties]"
   profiles:
     default: ${PROFILE:prod}
   jpa:
@@ -32,3 +47,32 @@ management:
       show-details: never
       probes:
         enabled: true
+
+kurumi:
+  openbao:
+    wrap-token-file: ${OPENBAO_WRAP_TOKEN_FILE:/run/secrets/openbao/wrap-token}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: prod
+    import:
+      - "vault://"
+      - "vault:///kurumi-config/${OPENBAO_ENVIRONMENT}/redis?prefix=spring.data.redis."
+
+---
+spring:
+  config:
+    activate:
+      on-profile: "(dev | test) & !prod"
+  cloud:
+    vault:
+      enabled: false
+  datasource:
+    username: ${DB_USERNAME:${kurumi.local-db-user:postgres}}
+    password: ${DB_PASSWORD:${kurumi.local-db-password:postgres}}
+  data:
+    redis:
+      username: ${REDIS_USERNAME:}
+      password: ${REDIS_PASSWORD:}
