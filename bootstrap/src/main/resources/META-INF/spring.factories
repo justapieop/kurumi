@@ -1,2 +1,1 @@
-org.springframework.boot.bootstrap.BootstrapRegistryInitializer=dev.justapie.kurumi.bootstrap.OpenBaoAuthentication
 org.springframework.boot.EnvironmentPostProcessor=dev.justapie.kurumi.bootstrap.DotEnv
