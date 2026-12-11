@@ -40,6 +40,9 @@ public final class DotEnv implements EnvironmentPostProcessor, Ordered {
             boolean valid = switch (key) {
                 case "PROFILE" -> value.equals("dev") || value.equals("test") || value.equals("prod");
                 case "DB_USERNAME", "DB_PASSWORD", "REDIS_USERNAME", "REDIS_PASSWORD" -> true;
+                case "REDIS_HOST" -> !value.isBlank();
+                case "REDIS_PORT" -> value.matches("[0-9]{1,5}") && Integer.parseInt(value) > 0
+                        && Integer.parseInt(value) <= 65535;
                 case "PORT" -> value.matches("[0-9]{1,5}") && Integer.parseInt(value) <= 65535;
                 case "DB_URL" -> value.matches("jdbc:postgresql://(?:[a-zA-Z0-9.-]+|\\[[0-9a-fA-F:]+\\])(?::[0-9]{1,5})?/[a-zA-Z0-9_.-]+(?:\\?sslmode=(?:disable|allow|prefer|require|verify-ca|verify-full))?");
                 default -> false;

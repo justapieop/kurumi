@@ -61,5 +61,7 @@ spring:
     password: ${DB_PASSWORD:${kurumi.local-db-password:postgres}}
   data:
     redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
       username: ${REDIS_USERNAME:}
       password: ${REDIS_PASSWORD:}

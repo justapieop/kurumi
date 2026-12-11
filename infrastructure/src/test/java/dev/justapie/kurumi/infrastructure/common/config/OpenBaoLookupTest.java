@@ -21,6 +21,8 @@ class OpenBaoLookupTest {
         Path file = Files.writeString(directory.resolve(".env"), """
                 DB_USERNAME=local-db
                 DB_PASSWORD=local-db-password
+                REDIS_HOST=redis.local
+                REDIS_PORT=6380
                 REDIS_USERNAME=local-cache
                 REDIS_PASSWORD=local-cache-password
                 """);
@@ -32,6 +34,8 @@ class OpenBaoLookupTest {
             assertEquals("local-db-password", env.getRequiredProperty("spring.datasource.password"));
             var factory = context.getBean(JedisConnectionFactory.class);
             var redis = factory.getStandaloneConfiguration();
+            assertEquals("redis.local", redis.getHostName());
+            assertEquals(6380, redis.getPort());
             assertEquals("local-cache", redis.getUsername());
             assertArrayEquals("local-cache-password".toCharArray(), redis.getPassword().get());
             assertSame(factory, context.getBean(StringRedisTemplate.class).getConnectionFactory());
