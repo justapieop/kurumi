@@ -1,23 +1,12 @@
 package dev.justapie.kurumi.infrastructure.common.openbao;
 
 import com.zaxxer.hikari.HikariConfig;
+import dev.justapie.kurumi.infrastructure.common.config.RedisConfiguration.RedisConnections;
 import dev.justapie.kurumi.infrastructure.common.security.TokenSigning.SigningKey;
 import dev.justapie.kurumi.infrastructure.common.security.TokenSigning.TokenKeys;
-import org.springframework.cache.annotation.EnableCaching;
-import org.springframework.data.redis.cache.BatchStrategies;
-import org.springframework.data.redis.cache.RedisCacheConfiguration;
-import org.springframework.data.redis.cache.RedisCacheManager;
-import org.springframework.data.redis.cache.RedisCacheWriter;
-import org.springframework.data.redis.connection.RedisConnectionFactory;
-import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
-import org.springframework.data.redis.connection.jedis.JedisClientConfiguration;
-import org.springframework.data.redis.connection.jedis.JedisConnectionFactory;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import redis.clients.jedis.RedisCredentials;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.Clock;
-import java.time.Duration;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.bind.Bindable;
 import org.springframework.boot.context.properties.bind.Binder;
@@ -37,7 +26,6 @@ import org.springframework.vault.support.SslConfiguration;
 @Configuration(proxyBeanMethods = false)
 @Profile("prod")
 @EnableScheduling
-@EnableCaching
 class ProductionConnections {
     @Bean
     OpenBaoSessions openBaoSessions(ResourceLoader resources,
@@ -83,25 +71,6 @@ class ProductionConnections {
     }
 
     @Bean
-    RedisConnections redisConnections(@Value("${spring.data.redis.host:localhost}") String host,
-            @Value("${spring.data.redis.port:6379}") int port, @Value("${spring.data.redis.database:0}") int db,
-            @Value("${spring.data.redis.ssl.enabled:false}") boolean tls,
-            @Value("${spring.data.redis.timeout:5s}") Duration timeout) {
-        return new RedisConnections(host, port, db, tls, timeout);
-    }
-
-    record RedisConnections(String host, int port, int db, boolean tls, Duration timeout) {
-        JedisConnectionFactory factory(RedisCredentials credentials) {
-            var server = new RedisStandaloneConfiguration(host, port);
-            server.setDatabase(db);
-            var client = JedisClientConfiguration.builder().connectTimeout(timeout).readTimeout(timeout)
-                    .customizeClientConfig(config -> config.credentialsProvider(() -> credentials));
-            if (tls) client.useSsl();
-            return new JedisConnectionFactory(server, client.build());
-        }
-    }
-
-    @Bean
     TokenKeys transitSigningKey(RotatingDataSource database,
             @Value("${kurumi.token.transit-key:kurumi-jwt-mldsa}") String name) {
         if (!name.matches("[A-Za-z0-9_-]+")) throw new IllegalArgumentException("Invalid Transit signing key name");
@@ -116,19 +85,7 @@ class ProductionConnections {
     RotatingRedisConnectionFactory redisConnectionFactory(OpenBaoSessions sessions, RedisConnections redis,
             @Value("${kurumi.openbao.redis-role}") String role,
             @Value("${kurumi.openbao.redis-wrap-token-file}") Path wrapper) {
-        return new RotatingRedisConnectionFactory(() -> sessions.login(wrapper), redis::factory, role, sessions.clock());
-    }
-
-    @Bean
-    StringRedisTemplate stringRedisTemplate(RedisConnectionFactory factory) {
-        return new StringRedisTemplate(factory);
-    }
-
-    @Bean
-    RedisCacheManager cacheManager(RedisConnectionFactory factory,
-            @Value("${spring.cache.redis.time-to-live:10m}") Duration ttl) {
-        var writer = RedisCacheWriter.nonLockingRedisCacheWriter(factory, BatchStrategies.scan(512));
-        var defaults = RedisCacheConfiguration.defaultCacheConfig().prefixCacheNameWith("kurumi::").entryTtl(ttl);
-        return RedisCacheManager.builder(writer).cacheDefaults(defaults).build();
+        return new RotatingRedisConnectionFactory(() -> sessions.login(wrapper),
+                credentials -> redis.factory(credentials.getUser(), credentials.getPassword()), role, sessions.clock());
     }
 }

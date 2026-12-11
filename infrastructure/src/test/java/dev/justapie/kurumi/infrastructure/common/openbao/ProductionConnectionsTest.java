@@ -9,6 +9,7 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtException;
 import com.nimbusds.jwt.SignedJWT;
 import dev.justapie.kurumi.application.token.ports.in.TokenSigner;
+import dev.justapie.kurumi.infrastructure.common.config.RedisConfiguration;
 import dev.justapie.kurumi.infrastructure.common.security.TokenSigning;
 import java.security.Signature;
 import java.nio.file.Path;
@@ -94,7 +95,8 @@ class ProductionConnectionsTest {
         try (var admin = DriverManager.getConnection(url, "sa", ""); var sql = admin.createStatement();
              var endpoint = new RedisRotationTest.RedisEndpoint()) {
             sql.execute("create user leased_user password 'pw'");
-            try (var context = new SpringApplicationBuilder(ProductionConnections.class, TokenSigning.class, SessionsFixture.class)
+            try (var context = new SpringApplicationBuilder(ProductionConnections.class, RedisConfiguration.class,
+                    TokenSigning.class, SessionsFixture.class)
                     .web(WebApplicationType.NONE)
                     .initializers(ctx -> {
                         ctx.getBeanFactory().registerSingleton("testVault", vault);
@@ -102,7 +104,8 @@ class ProductionConnectionsTest {
                     })
                     .run("--spring.profiles.active=prod", "--DB_URL=" + url,
                             "--OPENBAO_CA_RESOURCE=" + caFile.toUri(), "--OPENBAO_ROLE_ID=role",
-                            "--DB_USERNAME=ignored", "--DB_PASSWORD=ignored", "--REDIS_PASSWORD=ignored",
+                            "--DB_USERNAME=ignored", "--DB_PASSWORD=ignored", "--REDIS_USERNAME=ignored",
+                            "--REDIS_PASSWORD=ignored",
                             "--spring.data.redis.host=127.0.0.1", "--spring.data.redis.port=" + endpoint.port(),
                             "--kurumi.rotation.poll-interval=100ms")) {
                 try (var connection = context.getBean(DataSource.class).getConnection()) {

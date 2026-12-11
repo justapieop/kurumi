@@ -1,0 +1,65 @@
+package dev.justapie.kurumi.infrastructure.common.config;
+
+import java.time.Duration;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.cache.annotation.EnableCaching;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
+import org.springframework.data.redis.cache.BatchStrategies;
+import org.springframework.data.redis.cache.RedisCacheConfiguration;
+import org.springframework.data.redis.cache.RedisCacheManager;
+import org.springframework.data.redis.cache.RedisCacheWriter;
+import org.springframework.data.redis.connection.RedisConnectionFactory;
+import org.springframework.data.redis.connection.RedisPassword;
+import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
+import org.springframework.data.redis.connection.jedis.JedisClientConfiguration;
+import org.springframework.data.redis.connection.jedis.JedisConnectionFactory;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.util.StringUtils;
+
+@Configuration(proxyBeanMethods = false)
+@Profile("prod | dev | test")
+@EnableCaching
+public class RedisConfiguration {
+    @Bean
+    RedisConnections redisConnections(@Value("${spring.data.redis.host:localhost}") String host,
+            @Value("${spring.data.redis.port:6379}") int port, @Value("${spring.data.redis.database:0}") int db,
+            @Value("${spring.data.redis.ssl.enabled:false}") boolean tls,
+            @Value("${spring.data.redis.timeout:5s}") Duration timeout) {
+        return new RedisConnections(host, port, db, tls, timeout);
+    }
+
+    public record RedisConnections(String host, int port, int db, boolean tls, Duration timeout) {
+        public JedisConnectionFactory factory(String username, char[] password) {
+            var server = new RedisStandaloneConfiguration(host, port);
+            server.setDatabase(db);
+            server.setUsername(StringUtils.hasText(username) ? username : null);
+            server.setPassword(RedisPassword.of(password));
+            var client = JedisClientConfiguration.builder().connectTimeout(timeout).readTimeout(timeout);
+            if (tls) client.useSsl();
+            return new JedisConnectionFactory(server, client.build());
+        }
+    }
+
+    @Bean
+    @Profile("(dev | test) & !prod")
+    JedisConnectionFactory localRedisConnectionFactory(RedisConnections redis,
+            @Value("${spring.data.redis.username:}") String username,
+            @Value("${spring.data.redis.password:}") String password) {
+        return redis.factory(username, password.toCharArray());
+    }
+
+    @Bean
+    StringRedisTemplate stringRedisTemplate(RedisConnectionFactory factory) {
+        return new StringRedisTemplate(factory);
+    }
+
+    @Bean
+    RedisCacheManager cacheManager(RedisConnectionFactory factory,
+            @Value("${spring.cache.redis.time-to-live:10m}") Duration ttl) {
+        var writer = RedisCacheWriter.nonLockingRedisCacheWriter(factory, BatchStrategies.scan(512));
+        var defaults = RedisCacheConfiguration.defaultCacheConfig().prefixCacheNameWith("kurumi::").entryTtl(ttl);
+        return RedisCacheManager.builder(writer).cacheDefaults(defaults).build();
+    }
+}

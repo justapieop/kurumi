@@ -1,5 +1,6 @@
 package dev.justapie.kurumi.infrastructure.common.openbao;
 
+import dev.justapie.kurumi.infrastructure.common.config.RedisConfiguration.RedisConnections;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
@@ -38,9 +39,10 @@ class RedisRotationTest {
                 redis.credentials.remove("kurumi-old");
                 return null;
             });
-            var settings = new ProductionConnections.RedisConnections(
+            var settings = new RedisConnections(
                     "127.0.0.1", redis.port(), 0, false, Duration.ofSeconds(10));
-            try (var client = new RotatingRedisConnectionFactory(sessions::remove, settings::factory, "kurumi-redis", clock)) {
+            try (var client = new RotatingRedisConnectionFactory(sessions::remove,
+                    credentials -> settings.factory(credentials.getUser(), credentials.getPassword()), "kurumi-redis", clock)) {
                 redis.holdNextPing.set(true);
                 var pending = workers.submit(() -> {
                     try (var connection = client.getConnection()) {

@@ -7,14 +7,14 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
-import org.springframework.context.annotation.Configuration;
+import org.springframework.data.redis.connection.jedis.JedisConnectionFactory;
+import org.springframework.data.redis.core.StringRedisTemplate;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 class OpenBaoLookupTest {
-    @Configuration(proxyBeanMethods = false)
-    static class Config {}
-
     @ParameterizedTest
     @ValueSource(strings = {"dev", "test"})
     void localProfilesUseDirectCredentials(String profile, @TempDir Path directory) throws Exception {
@@ -24,14 +24,17 @@ class OpenBaoLookupTest {
                 REDIS_USERNAME=local-cache
                 REDIS_PASSWORD=local-cache-password
                 """);
-        try (var context = new SpringApplicationBuilder(Config.class).web(WebApplicationType.NONE)
+        try (var context = new SpringApplicationBuilder(RedisConfiguration.class).web(WebApplicationType.NONE)
                 .properties(DotEnv.read(file)).run("--spring.profiles.active=" + profile)) {
             var env = context.getEnvironment();
             assertEquals("false", env.getRequiredProperty("spring.cloud.vault.enabled"));
             assertEquals("local-db", env.getRequiredProperty("spring.datasource.username"));
             assertEquals("local-db-password", env.getRequiredProperty("spring.datasource.password"));
-            assertEquals("local-cache", env.getRequiredProperty("spring.data.redis.username"));
-            assertEquals("local-cache-password", env.getRequiredProperty("spring.data.redis.password"));
+            var factory = context.getBean(JedisConnectionFactory.class);
+            var redis = factory.getStandaloneConfiguration();
+            assertEquals("local-cache", redis.getUsername());
+            assertArrayEquals("local-cache-password".toCharArray(), redis.getPassword().get());
+            assertSame(factory, context.getBean(StringRedisTemplate.class).getConnectionFactory());
         }
     }
 
