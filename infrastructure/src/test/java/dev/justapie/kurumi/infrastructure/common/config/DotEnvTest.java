@@ -26,7 +26,25 @@ class DotEnvTest {
         Path file = directory.resolve(".env");
         assertTrue(DotEnv.read(file).isEmpty());
         String url = "postgresql://db:5432/app?sslmode=verify-full";
-        Files.writeString(file, "PROFILE=prod\nPORT=8081\nDB_URL=" + url);
-        assertEquals(url, DotEnv.read(file).getProperty("DB_URL"));
+        Files.writeString(file, """
+                PROFILE=dev # local profile
+                PORT=8081
+                DB_URL="%s"
+                DB_PASSWORD="sample#=value"
+                REDIS_PASSWORD=
+                """.formatted(url));
+        var settings = DotEnv.read(file);
+        assertEquals("dev", settings.getProperty("PROFILE"));
+        assertEquals(url, settings.getProperty("DB_URL"));
+        assertEquals("sample#=value", settings.getProperty("DB_PASSWORD"));
+        assertEquals("", settings.getProperty("REDIS_PASSWORD"));
+    }
+
+    @Test
+    void reportsMalformedLinesWithoutExposingTheirContents() throws Exception {
+        Path file = Files.writeString(directory.resolve(".env"), "DB_PASSWORD sample-secret");
+        var error = assertThrows(IllegalArgumentException.class, () -> DotEnv.read(file));
+        assertFalse(error.getMessage().contains("sample-secret"));
+        assertNull(error.getCause());
     }
 }
