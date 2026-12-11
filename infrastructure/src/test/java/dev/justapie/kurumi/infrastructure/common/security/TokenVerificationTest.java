@@ -1,4 +1,4 @@
-package dev.justapie.kurumi.bootstrap;
+package dev.justapie.kurumi.infrastructure.common.security;
 
 import com.nimbusds.jose.JOSEObjectType;
 import com.nimbusds.jose.JWSHeader;

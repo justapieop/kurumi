@@ -1,4 +1,4 @@
-package dev.justapie.kurumi.bootstrap.rotation;
+package dev.justapie.kurumi.infrastructure.common.openbao;
 
 import java.io.*;
 import java.net.*;

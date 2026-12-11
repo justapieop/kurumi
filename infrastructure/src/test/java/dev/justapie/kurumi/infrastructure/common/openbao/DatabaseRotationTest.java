@@ -1,4 +1,4 @@
-package dev.justapie.kurumi.bootstrap.rotation;
+package dev.justapie.kurumi.infrastructure.common.openbao;
 
 import com.sun.net.httpserver.HttpServer;
 import com.zaxxer.hikari.HikariConfig;

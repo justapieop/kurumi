@@ -1,8 +1,8 @@
-package dev.justapie.kurumi.bootstrap.rotation;
+package dev.justapie.kurumi.infrastructure.common.openbao;
 
 import com.zaxxer.hikari.HikariConfig;
-import dev.justapie.kurumi.bootstrap.TokenSigning.SigningKey;
-import dev.justapie.kurumi.bootstrap.TokenSigning.TokenKeys;
+import dev.justapie.kurumi.infrastructure.common.security.TokenSigning.SigningKey;
+import dev.justapie.kurumi.infrastructure.common.security.TokenSigning.TokenKeys;
 import org.springframework.cache.annotation.EnableCaching;
 import org.springframework.data.redis.cache.BatchStrategies;
 import org.springframework.data.redis.cache.RedisCacheConfiguration;

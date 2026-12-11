@@ -1,4 +1,4 @@
-package dev.justapie.kurumi.bootstrap;
+package dev.justapie.kurumi.infrastructure.common.config;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;

@@ -1,7 +1,7 @@
-package dev.justapie.kurumi.bootstrap.rotation;
+package dev.justapie.kurumi.infrastructure.common.openbao;
 
 import com.nimbusds.jose.JOSEException;
-import dev.justapie.kurumi.bootstrap.MlDsa;
+import dev.justapie.kurumi.infrastructure.common.security.MlDsa;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.JWSSigner;
 import com.nimbusds.jose.crypto.impl.BaseJWSProvider;

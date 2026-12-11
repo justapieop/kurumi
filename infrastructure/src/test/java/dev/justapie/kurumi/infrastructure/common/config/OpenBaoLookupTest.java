@@ -1,4 +1,4 @@
-package dev.justapie.kurumi.bootstrap;
+package dev.justapie.kurumi.infrastructure.common.config;
 
 import java.nio.file.Files;
 import java.nio.file.Path;

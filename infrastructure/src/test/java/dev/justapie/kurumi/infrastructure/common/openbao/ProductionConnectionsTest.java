@@ -1,4 +1,4 @@
-package dev.justapie.kurumi.bootstrap.rotation;
+package dev.justapie.kurumi.infrastructure.common.openbao;
 
 import java.nio.file.Files;
 import com.nimbusds.jose.util.Base64URL;
@@ -9,7 +9,7 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtException;
 import com.nimbusds.jwt.SignedJWT;
 import dev.justapie.kurumi.application.token.ports.in.TokenSigner;
-import dev.justapie.kurumi.bootstrap.TokenSigning;
+import dev.justapie.kurumi.infrastructure.common.security.TokenSigning;
 import java.security.Signature;
 import java.nio.file.Path;
 import java.sql.DriverManager;
