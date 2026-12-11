@@ -18,7 +18,7 @@ spring:
     virtual:
       enabled: true
   application:
-    name: suzuka
+    name: kurumi
   profiles:
     default: ${PROFILE:prod}
   jpa:

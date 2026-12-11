@@ -16,7 +16,7 @@ dependencies {
 }
 
 tasks.named('bootJar') {
-    archiveFileName = 'suzuka.jar'
+    archiveFileName = 'kurumi.jar'
 }
 
 tasks.named('jar') {
