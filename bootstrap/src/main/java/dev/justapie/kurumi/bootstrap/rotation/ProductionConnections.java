@@ -25,8 +25,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.env.Environment;
-import org.springframework.core.io.Resource;
-import org.springframework.http.client.ClientHttpRequestFactory;
+import org.springframework.core.io.ResourceLoader;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.vault.client.ClientHttpRequestFactoryFactory;
@@ -41,19 +40,25 @@ import org.springframework.vault.support.SslConfiguration;
 @EnableCaching
 class ProductionConnections {
     @Bean
-    ClientHttpRequestFactory openBaoHttp(@Value("${spring.cloud.vault.ssl.trust-store}") Resource ca) {
-        var trust = SslConfiguration.KeyStoreConfiguration.of(ca).withStoreType("PEM");
-        return ClientHttpRequestFactoryFactory.create(new ClientOptions(), SslConfiguration.forTrustStore(trust));
-    }
-
-    @Bean
-    OpenBaoSessions openBaoSessions(ClientHttpRequestFactory openBaoHttp,
+    OpenBaoSessions openBaoSessions(ResourceLoader resources,
             @Value("${spring.cloud.vault.host}") String host, @Value("${spring.cloud.vault.port}") int port,
+            @Value("${spring.cloud.vault.scheme}") String scheme,
+            @Value("${spring.cloud.vault.ssl.trust-store}") String ca,
             @Value("${spring.cloud.vault.app-role.role-id}") String role,
             @Value("${kurumi.openbao.wrap-token-file}") Path wrapper) {
+        var ssl = switch (scheme) {
+            case "http" -> SslConfiguration.unconfigured();
+            case "https" -> {
+                if (ca.isBlank()) throw new IllegalArgumentException("OPENBAO_CA_RESOURCE is required for HTTPS");
+                var trust = SslConfiguration.KeyStoreConfiguration.of(resources.getResource(ca)).withStoreType("PEM");
+                yield SslConfiguration.forTrustStore(trust);
+            }
+            default -> throw new IllegalArgumentException("OPENBAO_SCHEME must be http or https");
+        };
         var endpoint = VaultEndpoint.create(host, port);
-        endpoint.setScheme("https");
-        return new OpenBaoSessions(RestTemplateBuilder.builder().endpoint(endpoint).requestFactory(openBaoHttp),
+        endpoint.setScheme(scheme);
+        var requestFactory = ClientHttpRequestFactoryFactory.create(new ClientOptions(), ssl);
+        return new OpenBaoSessions(RestTemplateBuilder.builder().endpoint(endpoint).requestFactory(requestFactory),
                 role, wrapper, Clock.systemUTC());
     }
 

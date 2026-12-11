@@ -17,8 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.vault.client.RestTemplateBuilder;
-import org.springframework.vault.client.VaultEndpoint;
+import org.springframework.core.io.DefaultResourceLoader;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -59,9 +58,9 @@ class DatabaseRotationTest {
             try (var out = exchange.getResponseBody()) { out.write(body); }
         });
         bao.start();
-        var endpoint = VaultEndpoint.create("127.0.0.1", bao.getAddress().getPort());
-        endpoint.setScheme("http");
-        var sessions = new OpenBaoSessions(RestTemplateBuilder.builder().endpoint(endpoint), "role-id", wrapper, clock);
+        var configured = new ProductionConnections().openBaoSessions(new DefaultResourceLoader(),
+                "127.0.0.1", bao.getAddress().getPort(), "http", "", "role-id", wrapper);
+        var sessions = new OpenBaoSessions(configured.client(), "role-id", wrapper, clock);
         String url = "jdbc:h2:mem:" + UUID.randomUUID();
         try (var admin = DriverManager.getConnection(url, "sa", ""); var sql = admin.createStatement()) {
             sql.execute("create table events(id int)");

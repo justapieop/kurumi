@@ -3,10 +3,11 @@ spring:
     vault:
       host: ${OPENBAO_HOST:localhost}
       port: ${OPENBAO_PORT:8200}
+      scheme: ${OPENBAO_SCHEME:https}
       app-role:
         role-id: ${OPENBAO_ROLE_ID}
       ssl:
-        trust-store: ${OPENBAO_CA_RESOURCE}
+        trust-store: ${OPENBAO_CA_RESOURCE:}
       database:
         role: ${OPENBAO_DATABASE_ROLE:kurumi-postgres}
   threads:
