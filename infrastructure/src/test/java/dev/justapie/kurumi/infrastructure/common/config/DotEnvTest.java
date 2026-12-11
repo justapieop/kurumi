@@ -14,8 +14,9 @@ class DotEnvTest {
     @ParameterizedTest
     @ValueSource(strings = {"spring.datasource.username=user",
             "SPRING_DATA_REDIS_PASSWORD=example", "DB_URL=jdbc:postgresql://db/app?password=example",
-            "DB_URL=jdbc:postgresql://user:example@db/app", "spring.config.import=file:other.env"})
-    void rejectsCredentialInputs(String input) throws Exception {
+            "DB_URL=jdbc:postgresql://user:example@db/app", "spring.config.import=file:other.env",
+            "REDIS_HOST=localhost", "REDIS_PORT=6379", "SPRING_DATA_REDIS_PORT=65536"})
+    void rejectsUnsupportedSettings(String input) throws Exception {
         Path file = Files.writeString(directory.resolve(".env"), input);
         assertThrows(IllegalArgumentException.class, () -> DotEnv.read(file));
     }

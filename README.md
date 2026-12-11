@@ -20,8 +20,9 @@ finish. Allow database capacity for overlapping pools. Size both TTLs so the rem
 overlap covers the longest transaction, the polling interval, and retries. A forced
 revocation or a hard expiry can still interrupt work.
 
-Redis uses standalone Jedis. Configure `spring.data.redis.host`, `port`, `database`,
-`timeout`, and `ssl.enabled` under the same prefix. Configure an OpenBao dynamic database
+Redis uses standalone Jedis. Set `SPRING_DATA_REDIS_HOST` and `SPRING_DATA_REDIS_PORT`
+in `.env` or the process environment for any profile. Other Redis client settings use
+the `spring.data.redis` prefix. Configure an OpenBao dynamic database
 role at `database/roles/kurumi-redis` and grant the AppRole `read` on
 `database/creds/kurumi-redis` (role override `OPENBAO_REDIS_ROLE`). Each Jedis pool uses
 its own Redis lease and OpenBao service token. Kurumi starts replacing the pool halfway

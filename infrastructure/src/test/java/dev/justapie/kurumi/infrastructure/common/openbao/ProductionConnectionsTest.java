@@ -98,6 +98,7 @@ class ProductionConnectionsTest {
             try (var context = new SpringApplicationBuilder(ProductionConnections.class, RedisConfiguration.class,
                     TokenSigning.class, SessionsFixture.class)
                     .web(WebApplicationType.NONE)
+                    .properties("SPRING_DATA_REDIS_HOST=127.0.0.1", "SPRING_DATA_REDIS_PORT=" + endpoint.port())
                     .initializers(ctx -> {
                         ctx.getBeanFactory().registerSingleton("testVault", vault);
                         ctx.getBeanFactory().registerSingleton("testClock", clock);
@@ -106,7 +107,6 @@ class ProductionConnectionsTest {
                             "--OPENBAO_CA_RESOURCE=" + caFile.toUri(), "--OPENBAO_ROLE_ID=role",
                             "--DB_USERNAME=ignored", "--DB_PASSWORD=ignored", "--REDIS_USERNAME=ignored",
                             "--REDIS_PASSWORD=ignored",
-                            "--spring.data.redis.host=127.0.0.1", "--spring.data.redis.port=" + endpoint.port(),
                             "--kurumi.rotation.poll-interval=100ms")) {
                 try (var connection = context.getBean(DataSource.class).getConnection()) {
                     assertEquals("LEASED_USER", connection.getMetaData().getUserName());

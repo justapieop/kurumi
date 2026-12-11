@@ -21,8 +21,8 @@ class OpenBaoLookupTest {
         Path file = Files.writeString(directory.resolve(".env"), """
                 DB_USERNAME=local-db
                 DB_PASSWORD=local-db-password
-                REDIS_HOST=redis.local
-                REDIS_PORT=6380
+                SPRING_DATA_REDIS_HOST=redis.local
+                SPRING_DATA_REDIS_PORT=6380
                 REDIS_USERNAME=local-cache
                 REDIS_PASSWORD=local-cache-password
                 """);

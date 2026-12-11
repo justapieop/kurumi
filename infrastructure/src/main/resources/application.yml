@@ -10,6 +10,10 @@ spring:
         trust-store: ${OPENBAO_CA_RESOURCE:}
       database:
         role: ${OPENBAO_DATABASE_ROLE:kurumi-postgres}
+  data:
+    redis:
+      host: ${SPRING_DATA_REDIS_HOST:localhost}
+      port: ${SPRING_DATA_REDIS_PORT:6379}
   threads:
     virtual:
       enabled: true
@@ -61,7 +65,5 @@ spring:
     password: ${DB_PASSWORD:${kurumi.local-db-password:postgres}}
   data:
     redis:
-      host: ${REDIS_HOST:localhost}
-      port: ${REDIS_PORT:6379}
       username: ${REDIS_USERNAME:}
       password: ${REDIS_PASSWORD:}
