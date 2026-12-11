@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.sql.DriverManager;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.Map;
 import java.util.UUID;
@@ -33,9 +34,7 @@ import org.springframework.cache.annotation.Cacheable;
 import org.springframework.cache.annotation.CacheEvict;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.vault.core.VaultOperations;
-import org.springframework.vault.core.VaultVersionedKeyValueOperations;
 import org.springframework.vault.support.VaultResponse;
-import org.springframework.vault.support.Versioned;
 
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.*;
@@ -50,11 +49,13 @@ class ProductionConnectionsTest {
         }
         @Bean
         @Primary
-        OpenBaoSessions fixtureSessions(VaultOperations vault) {
+        OpenBaoSessions fixtureSessions(VaultOperations vault, Clock clock) {
             var sessions = mock(OpenBaoSessions.class);
-            var clock = Clock.systemUTC();
             when(sessions.clock()).thenReturn(clock);
-            when(sessions.login()).thenReturn(new OpenBaoSessions.Session(vault, clock.instant().plusSeconds(600)));
+            when(sessions.login()).thenAnswer(call ->
+                    new OpenBaoSessions.Session(vault, clock.instant().plusSeconds(600)));
+            when(sessions.login(any(Path.class))).thenAnswer(call ->
+                    new OpenBaoSessions.Session(vault, clock.instant().plusSeconds(600)));
             return sessions;
         }
     }
@@ -76,10 +77,11 @@ class ProductionConnectionsTest {
         lease.setLeaseDuration(600);
         lease.setData(Map.of("username", "leased_user", "password", "pw"));
         when(vault.read("database/creds/kurumi-postgres")).thenReturn(lease);
-        var kv = mock(VaultVersionedKeyValueOperations.class);
-        when(vault.opsForVersionedKeyValue("kurumi-config")).thenReturn(kv);
-        var entry = new AtomicReference<>(redisSecret(1, "old"));
-        when(kv.get("prod/redis")).thenAnswer(invocation -> entry.get());
+        var redisLease = new AtomicReference<>(RedisRotationTest.lease("kurumi-old", "old"));
+        when(vault.read("database/creds/kurumi-redis")).thenAnswer(call -> redisLease.get());
+        var time = new AtomicReference<>(Instant.now());
+        var clock = mock(Clock.class);
+        when(clock.instant()).thenAnswer(call -> time.get());
 
         // Exercise PEM trust-store setup without contacting an external service.
         var trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
@@ -94,8 +96,11 @@ class ProductionConnectionsTest {
             sql.execute("create user leased_user password 'pw'");
             try (var context = new SpringApplicationBuilder(ProductionConnections.class, TokenSigning.class, SessionsFixture.class)
                     .web(WebApplicationType.NONE)
-                    .initializers(ctx -> ctx.getBeanFactory().registerSingleton("testVault", vault))
-                    .run("--spring.profiles.active=prod", "--OPENBAO_ENVIRONMENT=prod", "--DB_URL=" + url,
+                    .initializers(ctx -> {
+                        ctx.getBeanFactory().registerSingleton("testVault", vault);
+                        ctx.getBeanFactory().registerSingleton("testClock", clock);
+                    })
+                    .run("--spring.profiles.active=prod", "--DB_URL=" + url,
                             "--OPENBAO_CA_RESOURCE=" + caFile.toUri(), "--OPENBAO_ROLE_ID=role",
                             "--DB_USERNAME=ignored", "--DB_PASSWORD=ignored", "--REDIS_PASSWORD=ignored",
                             "--spring.data.redis.host=127.0.0.1", "--spring.data.redis.port=" + endpoint.port(),
@@ -107,9 +112,12 @@ class ProductionConnectionsTest {
                 var service = context.getBean(CachedService.class);
                 assertEquals(1, service.load("item"));
                 assertTrue(endpoint.values.containsKey("kurumi::example::item"));
-                entry.set(redisSecret(2, "new"));
-                await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
-                        assertArrayEquals("new".toCharArray(), context.getBean(RotatingRedisCredentials.class).current().getPassword()));
+                redisLease.set(RedisRotationTest.lease("kurumi-new", "new"));
+                time.updateAndGet(now -> now.plusSeconds(31));
+                await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
+                    verify(vault).write("auth/token/revoke-self", Map.of());
+                    assertEquals("kurumi-new", endpoint.lastAuthenticated.get());
+                });
                 assertEquals(1, service.load("item"));
                 service.evict("item");
                 assertEquals(2, service.load("item"));
@@ -166,9 +174,5 @@ class ProductionConnectionsTest {
         wrongVersion.setData(Map.of("signature", "vault:v1:AAAA"));
         doReturn(wrongVersion).when(vault).write(eq("transit/sign/kurumi-jwt-mldsa"), anyMap());
         assertThrows(IllegalStateException.class, () -> signer.sign(data));
-    }
-
-    private static Versioned<Map<String, Object>> redisSecret(int version, String password) {
-        return Versioned.create(Map.of("username", "kurumi", "password", password), Versioned.Version.from(version));
     }
 }

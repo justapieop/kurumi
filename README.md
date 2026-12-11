@@ -4,10 +4,12 @@
 
 The `prod` profile connects to OpenBao over HTTPS. Set `OPENBAO_HOST`, `OPENBAO_PORT`,
 `OPENBAO_CA_RESOURCE` (a Spring resource containing the PEM CA), `OPENBAO_ROLE_ID`,
-`OPENBAO_ENVIRONMENT`, and the credential-free JDBC `DB_URL`. Supply a wrapped AppRole
-SecretID in `OPENBAO_WRAP_TOKEN_FILE` (default `/run/secrets/openbao/wrap-token`).
-Each instance needs its own wrapping token. Arrange for the deployment to atomically
-replace the file with a fresh, valid token for each login, including retries.
+and the credential-free JDBC `DB_URL`. Supply separately wrapped AppRole SecretIDs in
+`OPENBAO_WRAP_TOKEN_FILE` for PostgreSQL (default `/run/secrets/openbao/wrap-token`)
+and `OPENBAO_REDIS_WRAP_TOKEN_FILE` for Redis (defaults to the PostgreSQL path with
+`.redis` appended). Each instance needs a separate single-use wrapping token for each
+backend. Arrange for the deployment to atomically replace each file with a fresh,
+valid token for each login, including retries.
 
 Kurumi creates a PostgreSQL pool with credentials from `database/creds/kurumi-postgres`
 (role override `OPENBAO_DATABASE_ROLE`). Each pool has its own OpenBao service token.
@@ -19,11 +21,14 @@ overlap covers the longest transaction, the polling interval, and retries. A for
 revocation or a hard expiry can still interrupt work.
 
 Redis uses standalone Jedis. Configure `spring.data.redis.host`, `port`, `database`,
-`timeout`, and `ssl.enabled` under the same prefix. To rotate, add a password to the
-existing Redis ACL user and publish `username` and `password` in the KV v2 entry
-`kurumi-config/<OPENBAO_ENVIRONMENT>/redis`. Kurumi tests each new version with an
-authenticated PING before using it for new connections. Retire the previous password
-after every instance logs the new KV version. The default refresh interval for both
+`timeout`, and `ssl.enabled` under the same prefix. Configure an OpenBao dynamic database
+role at `database/roles/kurumi-redis` and grant the AppRole `read` on
+`database/creds/kurumi-redis` (role override `OPENBAO_REDIS_ROLE`). Each Jedis pool uses
+its own Redis lease and OpenBao service token. Kurumi starts replacing the pool halfway
+through the shorter lifetime, validates the replacement with an authenticated PING,
+and sends new borrows to the replacement. It closes the old pool and revokes its token
+after checked-out connections return. Size both TTLs to cover the longest Redis operation,
+the polling interval, and retries before expiry. The default refresh interval for both
 backends is five seconds, configurable with `kurumi.rotation.poll-interval`.
 
 Production Spring Cache annotations and `StringRedisTemplate` share the same Jedis

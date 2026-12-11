@@ -3,33 +3,44 @@ package dev.justapie.kurumi.bootstrap.rotation;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.vault.core.VaultOperations;
-import org.springframework.vault.core.VaultVersionedKeyValueOperations;
-import org.springframework.vault.support.Versioned;
+import org.springframework.vault.support.VaultResponse;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class RedisRotationTest {
     @Test
-    void keepsInFlightCommandAndUsesVerifiedPasswordOnReconnect() throws Exception {
-        var vault = mock(VaultOperations.class);
-        var kv = mock(VaultVersionedKeyValueOperations.class);
-        when(vault.opsForVersionedKeyValue("kurumi-config")).thenReturn(kv);
-        var entry = new AtomicReference<>(secret(1, "old"));
-        when(kv.get("prod/redis")).thenAnswer(invocation -> entry.get());
+    void keepsInFlightCommandUntilItsLeaseCanBeRevokedAndRoutesNewBorrowsToVerifiedLease() throws Exception {
+        var original = mock(VaultOperations.class);
+        var invalid = mock(VaultOperations.class);
+        var replacement = mock(VaultOperations.class);
+        when(original.read("database/creds/kurumi-redis")).thenReturn(lease("kurumi-old", "old"));
+        when(invalid.read("database/creds/kurumi-redis")).thenReturn(lease("kurumi-new", "incorrect"));
+        when(replacement.read("database/creds/kurumi-redis")).thenReturn(lease("kurumi-new", "new"));
+
+        var time = new AtomicReference<>(Instant.parse("2026-01-01T00:00:00Z"));
+        var clock = mock(Clock.class);
+        when(clock.instant()).thenAnswer(call -> time.get());
+        var sessions = new ArrayDeque<>(List.of(
+                new OpenBaoSessions.Session(original, time.get().plusSeconds(40)),
+                new OpenBaoSessions.Session(invalid, time.get().plusSeconds(300)),
+                new OpenBaoSessions.Session(replacement, time.get().plusSeconds(300))));
         try (var redis = new RedisEndpoint(); var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            when(original.write(eq("auth/token/revoke-self"), anyMap())).thenAnswer(call -> {
+                redis.credentials.remove("kurumi-old");
+                return null;
+            });
             var settings = new ProductionConnections.RedisConnections(
                     "127.0.0.1", redis.port(), 0, false, Duration.ofSeconds(10));
-            var credentials = new RotatingRedisCredentials(() -> vault, "prod", settings::probe);
-            var client = settings.factory(credentials::current);
-            try {
-                client.afterPropertiesSet();
+            try (var client = new RotatingRedisConnectionFactory(sessions::remove, settings::factory, "kurumi-redis", clock)) {
                 redis.holdNextPing.set(true);
                 var pending = workers.submit(() -> {
                     try (var connection = client.getConnection()) {
@@ -38,36 +49,49 @@ class RedisRotationTest {
                 });
                 try {
                     assertTrue(redis.entered.await(5, TimeUnit.SECONDS));
-                    entry.set(secret(2, "incorrect"));
-                    credentials.refresh();
-                    assertArrayEquals("old".toCharArray(), credentials.current().getPassword());
-                    entry.set(secret(3, "new"));
-                    credentials.refresh();
-                    assertArrayEquals("new".toCharArray(), credentials.current().getPassword());
-                    redis.passwords.remove("old");
-                    // The first socket is busy, so this command needs another authenticated connection.
+                    time.updateAndGet(now -> now.plusSeconds(19));
+                    client.refresh();
+                    verifyNoInteractions(invalid, replacement);
+
+                    time.updateAndGet(now -> now.plusSeconds(1));
+                    client.refresh();
+                    verify(invalid).write("auth/token/revoke-self", Map.of());
                     try (var fresh = client.getConnection()) {
                         assertEquals("PONG", fresh.ping());
                     }
-                    assertEquals("new", redis.lastAuthenticated.get());
+                    assertEquals("kurumi-old", redis.lastAuthenticated.get());
+
+                    client.refresh();
+                    try (var fresh = client.getConnection()) {
+                        assertEquals("PONG", fresh.ping());
+                    }
+                    assertEquals("kurumi-new", redis.lastAuthenticated.get());
+                    verify(original, never()).write(eq("auth/token/revoke-self"), anyMap());
                 } finally {
                     redis.release.countDown();
                 }
                 assertEquals("PONG", pending.get(5, TimeUnit.SECONDS));
-            } finally {
-                client.destroy();
+                client.refresh();
+                verify(original).write("auth/token/revoke-self", Map.of());
+                assertFalse(redis.credentials.containsKey("kurumi-old"));
+                verify(replacement, never()).write(eq("auth/token/revoke-self"), anyMap());
             }
+            verify(replacement).write("auth/token/revoke-self", Map.of());
         }
     }
 
-    private static Versioned<Map<String, Object>> secret(int version, String password) {
-        return Versioned.create(Map.of("username", "kurumi", "password", password), Versioned.Version.from(version));
+    static VaultResponse lease(String username, String password) {
+        var response = new VaultResponse();
+        response.setLeaseId("database/creds/kurumi-redis/" + username);
+        response.setLeaseDuration(60);
+        response.setData(Map.of("username", username, "password", password));
+        return response;
     }
 
     // Minimal RESP endpoint to exercise the actual Jedis authentication and reconnect paths.
     static final class RedisEndpoint implements AutoCloseable {
         private final ServerSocket server;
-        final Set<String> passwords = ConcurrentHashMap.newKeySet();
+        final Map<String, String> credentials = new ConcurrentHashMap<>(Map.of("kurumi-old", "old", "kurumi-new", "new"));
         final AtomicReference<String> lastAuthenticated = new AtomicReference<>();
         final Map<String, String> values = new ConcurrentHashMap<>();
         final AtomicBoolean holdNextPing = new AtomicBoolean();
@@ -75,7 +99,6 @@ class RedisRotationTest {
         final CountDownLatch release = new CountDownLatch(1);
 
         RedisEndpoint() throws IOException {
-            passwords.addAll(List.of("old", "new"));
             server = new ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"));
             Thread.startVirtualThread(() -> {
                 while (!server.isClosed()) {
@@ -95,7 +118,7 @@ class RedisRotationTest {
             // ISO-8859-1 maps each RESP payload byte to one char, including serialized cache values.
             try (socket; var in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.ISO_8859_1));
                  var out = new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.ISO_8859_1)) {
-                boolean authenticated = false;
+                String authenticatedUser = null;
                 String header;
                 while ((header = in.readLine()) != null) {
                     var args = new ArrayList<String>();
@@ -115,19 +138,20 @@ class RedisRotationTest {
                     String result = "+OK";
                     if (command.equals("HELLO") || command.equals("AUTH")) {
                         int user = command.equals("AUTH") ? 1 : 3;
-                        authenticated = args.size() > user + 1 && args.get(user).equals("kurumi")
-                                && passwords.contains(args.get(user + 1));
-                        if (authenticated) lastAuthenticated.set(args.get(user + 1));
+                        boolean authenticated = args.size() > user + 1
+                                && args.get(user + 1).equals(credentials.get(args.get(user)));
+                        authenticatedUser = authenticated ? args.get(user) : null;
+                        if (authenticated) lastAuthenticated.set(authenticatedUser);
                         if (!authenticated) result = "-WRONGPASS invalid credentials";
                         else if (command.equals("HELLO")) result = "%3\r\n+server\r\n+redis\r\n+version\r\n+7.2.0\r\n+proto\r\n:3";
-                    } else if (!authenticated) {
+                    } else if (authenticatedUser == null || !credentials.containsKey(authenticatedUser)) {
                         result = "-NOAUTH authentication required";
                     } else if (command.equals("PING")) {
                         if (holdNextPing.compareAndSet(true, false)) {
                             entered.countDown();
                             release.await(8, TimeUnit.SECONDS);
                         }
-                        result = "+PONG";
+                        result = credentials.containsKey(authenticatedUser) ? "+PONG" : "-NOAUTH user revoked";
                     } else if (command.equals("GET")) {
                         String value = values.get(args.get(1));
                         result = value == null ? "$-1" : "$" + value.length() + "\r\n" + value;

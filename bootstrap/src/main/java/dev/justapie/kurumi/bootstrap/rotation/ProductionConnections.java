@@ -8,6 +8,7 @@ import org.springframework.data.redis.cache.BatchStrategies;
 import org.springframework.data.redis.cache.RedisCacheConfiguration;
 import org.springframework.data.redis.cache.RedisCacheManager;
 import org.springframework.data.redis.cache.RedisCacheWriter;
+import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import org.springframework.data.redis.connection.jedis.JedisClientConfiguration;
 import org.springframework.data.redis.connection.jedis.JedisConnectionFactory;
@@ -17,7 +18,6 @@ import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Duration;
-import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.bind.Bindable;
 import org.springframework.boot.context.properties.bind.Binder;
@@ -91,25 +91,13 @@ class ProductionConnections {
     }
 
     record RedisConnections(String host, int port, int db, boolean tls, Duration timeout) {
-        JedisConnectionFactory factory(Supplier<RedisCredentials> credentials) {
+        JedisConnectionFactory factory(RedisCredentials credentials) {
             var server = new RedisStandaloneConfiguration(host, port);
             server.setDatabase(db);
             var client = JedisClientConfiguration.builder().connectTimeout(timeout).readTimeout(timeout)
-                    .customizeClientConfig(config -> config.credentialsProvider(credentials));
+                    .customizeClientConfig(config -> config.credentialsProvider(() -> credentials));
             if (tls) client.useSsl();
             return new JedisConnectionFactory(server, client.build());
-        }
-
-        void probe(RedisCredentials candidate) {
-            var probe = factory(() -> candidate);
-            try {
-                probe.afterPropertiesSet();
-                try (var connection = probe.getConnection()) {
-                    if (!"PONG".equals(connection.ping())) throw new IllegalStateException("Redis PING failed");
-                }
-            } finally {
-                probe.destroy();
-            }
         }
     }
 
@@ -125,23 +113,19 @@ class ProductionConnections {
     }
 
     @Bean
-    RotatingRedisCredentials redisCredentials(RotatingDataSource database, RedisConnections redis,
-            @Value("${OPENBAO_ENVIRONMENT}") String environment) {
-        return new RotatingRedisCredentials(() -> database.session().vault(), environment, redis::probe);
+    RotatingRedisConnectionFactory redisConnectionFactory(OpenBaoSessions sessions, RedisConnections redis,
+            @Value("${kurumi.openbao.redis-role}") String role,
+            @Value("${kurumi.openbao.redis-wrap-token-file}") Path wrapper) {
+        return new RotatingRedisConnectionFactory(() -> sessions.login(wrapper), redis::factory, role, sessions.clock());
     }
 
     @Bean
-    JedisConnectionFactory redisConnectionFactory(RotatingRedisCredentials credentials, RedisConnections redis) {
-        return redis.factory(credentials::current);
-    }
-
-    @Bean
-    StringRedisTemplate stringRedisTemplate(JedisConnectionFactory factory) {
+    StringRedisTemplate stringRedisTemplate(RedisConnectionFactory factory) {
         return new StringRedisTemplate(factory);
     }
 
     @Bean
-    RedisCacheManager cacheManager(JedisConnectionFactory factory,
+    RedisCacheManager cacheManager(RedisConnectionFactory factory,
             @Value("${spring.cache.redis.time-to-live:10m}") Duration ttl) {
         var writer = RedisCacheWriter.nonLockingRedisCacheWriter(factory, BatchStrategies.scan(512));
         var defaults = RedisCacheConfiguration.defaultCacheConfig().prefixCacheNameWith("kurumi::").entryTtl(ttl);

@@ -45,6 +45,8 @@ management:
 kurumi:
   openbao:
     wrap-token-file: ${OPENBAO_WRAP_TOKEN_FILE:/run/secrets/openbao/wrap-token}
+    redis-wrap-token-file: ${OPENBAO_REDIS_WRAP_TOKEN_FILE:${kurumi.openbao.wrap-token-file}.redis}
+    redis-role: ${OPENBAO_REDIS_ROLE:kurumi-redis}
 
 ---
 spring:

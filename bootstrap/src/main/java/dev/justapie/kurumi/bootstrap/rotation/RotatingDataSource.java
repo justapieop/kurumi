@@ -50,10 +50,6 @@ final class RotatingDataSource extends AbstractDataSource implements AutoCloseab
         this.current = prepare();
     }
 
-    OpenBaoSessions.Session session() {
-        return current.session;
-    }
-
     <T> T withVault(Function<VaultOperations, T> operation) {
         Generation selected = acquire();
         if (selected == null) throw new IllegalStateException("OpenBao session closed");

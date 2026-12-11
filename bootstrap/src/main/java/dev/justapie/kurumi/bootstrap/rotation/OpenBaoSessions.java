@@ -17,8 +17,12 @@ import org.springframework.vault.support.VaultToken;
 
 record OpenBaoSessions(RestTemplateBuilder client, String role, Path wrapperFile, Clock clock) {
     Session login() {
+        return login(wrapperFile);
+    }
+
+    Session login(Path wrappingTokenFile) {
         try {
-            var wrapper = VaultToken.of(Files.readString(wrapperFile).strip());
+            var wrapper = VaultToken.of(Files.readString(wrappingTokenFile).strip());
             var options = AppRoleAuthenticationOptions.builder()
                     .roleId(AppRoleAuthenticationOptions.RoleId.provided(role))
                     .secretId(AppRoleAuthenticationOptions.SecretId.wrapped(wrapper)).build();
