@@ -19,6 +19,7 @@ class OpenBaoLookupTest {
     @ValueSource(strings = {"dev", "test"})
     void localProfilesUseDirectCredentials(String profile, @TempDir Path directory) throws Exception {
         Path file = Files.writeString(directory.resolve(".env"), """
+                DB_URL=postgresql://postgres.local:5432/kurumi
                 DB_USERNAME=local-db
                 DB_PASSWORD=local-db-password
                 SPRING_DATA_REDIS_HOST=redis.local
@@ -30,6 +31,7 @@ class OpenBaoLookupTest {
                 .properties(DotEnv.read(file)).run("--spring.profiles.active=" + profile)) {
             var env = context.getEnvironment();
             assertEquals("false", env.getRequiredProperty("spring.cloud.vault.enabled"));
+            assertEquals("jdbc:postgresql://postgres.local:5432/kurumi", env.getRequiredProperty("spring.datasource.url"));
             assertEquals("local-db", env.getRequiredProperty("spring.datasource.username"));
             assertEquals("local-db-password", env.getRequiredProperty("spring.datasource.password"));
             var factory = context.getBean(JedisConnectionFactory.class);

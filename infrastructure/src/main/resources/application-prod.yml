@@ -1,6 +1,4 @@
 spring:
-  datasource:
-    url: ${DB_URL}
   jpa:
     hibernate:
       ddl-auto: validate

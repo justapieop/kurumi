@@ -61,6 +61,7 @@ spring:
     vault:
       enabled: false
   datasource:
+    url: ${kurumi.local-jdbc-url:}
     username: ${DB_USERNAME:${kurumi.local-db-user:postgres}}
     password: ${DB_PASSWORD:${kurumi.local-db-password:postgres}}
   data:

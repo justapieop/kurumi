@@ -1,6 +1,6 @@
 spring:
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/kurumi}
+    url: ${kurumi.local-jdbc-url:jdbc:postgresql://localhost:5432/kurumi}
   jpa:
     hibernate:
       ddl-auto: update

@@ -35,7 +35,9 @@ import org.springframework.cache.annotation.Cacheable;
 import org.springframework.cache.annotation.CacheEvict;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.vault.core.VaultOperations;
+import org.springframework.vault.core.VaultVersionedKeyValueOperations;
 import org.springframework.vault.support.VaultResponse;
+import org.springframework.vault.support.Versioned;
 
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.*;
@@ -91,7 +93,11 @@ class ProductionConnectionsTest {
         String pem = Base64.getMimeEncoder().encodeToString(ca.getEncoded());
         var caFile = Files.writeString(directory.resolve("ca.pem"), "-----BEGIN CERTIFICATE-----\n" + pem + "\n-----END CERTIFICATE-----\n");
 
-        String url = "jdbc:h2:mem:" + UUID.randomUUID();
+        String endpointUrl = "h2:mem:" + UUID.randomUUID();
+        String url = "jdbc:" + endpointUrl;
+        var config = mock(VaultVersionedKeyValueOperations.class);
+        when(vault.opsForVersionedKeyValue("kurumi-config")).thenReturn(config);
+        when(config.get("prod/postgres")).thenReturn(Versioned.create(Map.of("DB_URL", endpointUrl)));
         try (var admin = DriverManager.getConnection(url, "sa", ""); var sql = admin.createStatement();
              var endpoint = new RedisRotationTest.RedisEndpoint()) {
             sql.execute("create user leased_user password 'pw'");
@@ -103,7 +109,7 @@ class ProductionConnectionsTest {
                         ctx.getBeanFactory().registerSingleton("testVault", vault);
                         ctx.getBeanFactory().registerSingleton("testClock", clock);
                     })
-                    .run("--spring.profiles.active=prod", "--DB_URL=" + url,
+                    .run("--spring.profiles.active=prod", "--DB_URL=postgresql://unused.invalid/kurumi",
                             "--OPENBAO_CA_RESOURCE=" + caFile.toUri(), "--OPENBAO_ROLE_ID=role",
                             "--DB_USERNAME=ignored", "--DB_PASSWORD=ignored", "--REDIS_USERNAME=ignored",
                             "--REDIS_PASSWORD=ignored",

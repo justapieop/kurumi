@@ -68,7 +68,7 @@ class DatabaseRotationTest {
                 sql.execute("create user user" + id + " password 'pw'");
                 sql.execute("grant all on events to user" + id);
             }
-            try (var source = new RotatingDataSource(sessions::login, () -> {
+            try (var source = new RotatingDataSource(sessions::login, vault -> {
                 var pool = new HikariConfig();
                 pool.setJdbcUrl(url);
                 pool.setMaximumPoolSize(2);

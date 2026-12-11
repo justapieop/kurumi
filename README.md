@@ -3,15 +3,23 @@
 ## Production credentials and Spring Cache
 
 The `prod` profile connects to OpenBao over HTTPS. Set `OPENBAO_HOST`, `OPENBAO_PORT`,
-`OPENBAO_CA_RESOURCE` (a Spring resource containing the PEM CA), `OPENBAO_ROLE_ID`,
-and the credential-free JDBC `DB_URL`. Supply separately wrapped AppRole SecretIDs in
+`OPENBAO_CA_RESOURCE` (a Spring resource containing the PEM CA), and `OPENBAO_ROLE_ID`.
+Supply separately wrapped AppRole SecretIDs in
 `OPENBAO_WRAP_TOKEN_FILE` for PostgreSQL (default `/run/secrets/openbao/wrap-token`)
 and `OPENBAO_REDIS_WRAP_TOKEN_FILE` for Redis (defaults to the PostgreSQL path with
 `.redis` appended). Each instance needs a separate single-use wrapping token for each
 backend. Arrange for the deployment to atomically replace each file with a fresh,
 valid token for each login, including retries.
 
-Kurumi creates a PostgreSQL pool with credentials from `database/creds/kurumi-postgres`
+Set `DB_URL=postgresql://localhost:5432/kurumi` in `.env` for dev and test. For prod,
+put the credential-free URL in the `kurumi-config` KV v2 mount and grant the AppRole
+`read` on `kurumi-config/data/prod/postgres`. Use the address reachable from Kurumi.
+
+```powershell
+bao kv put -mount=kurumi-config prod/postgres DB_URL='postgresql://db:5432/kurumi'
+```
+
+Kurumi reads that URL when preparing each PostgreSQL pool and retrieves credentials from `database/creds/kurumi-postgres`
 (role override `OPENBAO_DATABASE_ROLE`). Each pool has its own OpenBao service token.
 Kurumi starts replacing the pool halfway through the shorter of the token and database
 lease lifetimes. It verifies the replacement before routing new borrows to it. The old

@@ -22,7 +22,10 @@ public final class DotEnv implements EnvironmentPostProcessor, Ordered {
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
         try {
-            environment.getPropertySources().addLast(new PropertiesPropertySource("kurumiDotEnv", read(Path.of(".env"))));
+            var settings = read(Path.of(".env"));
+            String url = environment.getProperty("DB_URL", settings.getProperty("DB_URL"));
+            if (url != null && !url.isBlank()) settings.setProperty("kurumi.local-jdbc-url", "jdbc:" + url);
+            environment.getPropertySources().addLast(new PropertiesPropertySource("kurumiDotEnv", settings));
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot read .env", e);
         }
@@ -44,7 +47,7 @@ public final class DotEnv implements EnvironmentPostProcessor, Ordered {
                 case "SPRING_DATA_REDIS_PORT" -> value.matches("[0-9]{1,5}") && Integer.parseInt(value) > 0
                         && Integer.parseInt(value) <= 65535;
                 case "PORT" -> value.matches("[0-9]{1,5}") && Integer.parseInt(value) <= 65535;
-                case "DB_URL" -> value.matches("jdbc:postgresql://(?:[a-zA-Z0-9.-]+|\\[[0-9a-fA-F:]+\\])(?::[0-9]{1,5})?/[a-zA-Z0-9_.-]+(?:\\?sslmode=(?:disable|allow|prefer|require|verify-ca|verify-full))?");
+                case "DB_URL" -> value.matches("postgresql://(?:[a-zA-Z0-9.-]+|\\[[0-9a-fA-F:]+\\])(?::[0-9]{1,5})?/[a-zA-Z0-9_.-]+(?:\\?sslmode=(?:disable|allow|prefer|require|verify-ca|verify-full))?");
                 default -> false;
             };
             if (!valid) {

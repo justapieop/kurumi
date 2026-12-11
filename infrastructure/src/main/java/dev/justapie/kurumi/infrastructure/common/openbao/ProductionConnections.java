@@ -52,12 +52,18 @@ class ProductionConnections {
 
     @Bean
     RotatingDataSource dataSource(OpenBaoSessions sessions, Environment environment,
-            @Value("${spring.datasource.url}") String url, @Value("${spring.cloud.vault.database.role}") String role)
+            @Value("${spring.cloud.vault.database.role}") String role)
             throws SQLException {
-        return new RotatingDataSource(sessions::login, () -> {
+        return new RotatingDataSource(sessions::login, vault -> {
+            var entry = vault.opsForVersionedKeyValue("kurumi-config").get("prod/postgres");
+            if (entry == null || !entry.hasData()) {
+                throw new IllegalStateException("Missing OpenBao KV entry kurumi-config/prod/postgres");
+            }
+            var url = OpenBaoSessions.required(entry.getRequiredData(), "DB_URL");
+            if (url.startsWith("jdbc:")) throw new IllegalStateException("OpenBao DB_URL must omit the jdbc: prefix");
             var config = new HikariConfig();
             Binder.get(environment).bind("spring.datasource.hikari", Bindable.ofInstance(config));
-            config.setJdbcUrl(url);
+            config.setJdbcUrl("jdbc:" + url);
             return config;
         }, role, sessions.clock());
     }
