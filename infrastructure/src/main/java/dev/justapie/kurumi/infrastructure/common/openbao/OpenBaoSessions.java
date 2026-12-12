@@ -16,6 +16,7 @@ import org.springframework.vault.authentication.LoginToken;
 import org.springframework.vault.client.RestTemplateBuilder;
 import org.springframework.vault.core.VaultOperations;
 import org.springframework.vault.core.VaultTemplate;
+import org.springframework.vault.support.VaultResponse;
 import org.springframework.vault.support.VaultToken;
 
 public record OpenBaoSessions(RestTemplateBuilder client, String role, Path wrapperFile, Clock clock, @Nullable Path secretFile) {
@@ -27,12 +28,10 @@ public record OpenBaoSessions(RestTemplateBuilder client, String role, Path wrap
         try {
             String value = Files.readString(secretFile == null ? wrappingTokenFile : secretFile).strip();
             if (value.isBlank()) throw new IllegalStateException("Empty OpenBao login file");
-            var secret = secretFile == null
-                    ? AppRoleAuthenticationOptions.SecretId.wrapped(VaultToken.of(value))
-                    : AppRoleAuthenticationOptions.SecretId.provided(value);
+            if (secretFile != null) return loginWithSecretId(value);
             var options = AppRoleAuthenticationOptions.builder()
                     .roleId(AppRoleAuthenticationOptions.RoleId.provided(role))
-                    .secretId(secret).build();
+                    .secretId(AppRoleAuthenticationOptions.SecretId.wrapped(VaultToken.of(value))).build();
             Instant start = clock.instant();
             var token = new AppRoleAuthentication(options, client.build()).login();
             if (!(token instanceof LoginToken login) || !login.getLeaseDuration().isPositive() || login.isBatchToken()) {
@@ -44,17 +43,44 @@ public record OpenBaoSessions(RestTemplateBuilder client, String role, Path wrap
         }
     }
 
+    // Spring Vault's LoginToken discards the login metadata needed for SecretID rotation.
+    private Session loginWithSecretId(String secretId) {
+        Instant start = clock.instant();
+        var response = client.build().postForObject("auth/approle/login",
+                Map.of("role_id", role, "secret_id", secretId), VaultResponse.class);
+        var auth = response == null ? null : response.getAuth();
+        if (auth == null || !"service".equals(auth.get("token_type"))
+                || !(auth.get("lease_duration") instanceof Number ttl) || ttl.longValue() <= 0) {
+            throw new IllegalStateException("Expected an AppRole service token with a positive TTL");
+        }
+        var token = VaultToken.of(required(auth, "client_token"));
+        String roleName = auth.get("metadata") instanceof Map<?, ?> metadata
+                && metadata.get("role_name") instanceof String name ? name : null;
+        return new Session(new VaultTemplate(client, () -> token), start, Duration.ofSeconds(ttl.longValue()),
+                Boolean.TRUE.equals(auth.get("renewable")), roleName);
+    }
+
     // Owned by one pool generation. Only its synchronized refresh loop mutates the deadlines.
     public static final class Session {
         private final VaultOperations vault;
+        private final @Nullable String roleName;
         private Instant expires;
         private Instant renewAt;
         private Instant retryUntil;
         private boolean renewable;
 
         public Session(VaultOperations vault, Instant issued, Duration ttl, boolean renewable) {
+            this(vault, issued, ttl, renewable, null);
+        }
+
+        private Session(VaultOperations vault, Instant issued, Duration ttl, boolean renewable, @Nullable String roleName) {
             this.vault = vault;
+            this.roleName = roleName;
             schedule(issued, ttl, renewable);
+        }
+
+        @Nullable String roleName() {
+            return roleName;
         }
 
         private void schedule(Instant issued, Duration ttl, boolean renewable) {

@@ -51,10 +51,14 @@ public final class RotatingDataSource extends AbstractDataSource implements Auto
     }
 
     protected <T> T withVault(Function<VaultOperations, T> operation) {
+        return withSession(session -> operation.apply(session.vault()));
+    }
+
+    <T> T withSession(Function<OpenBaoSessions.Session, T> operation) {
         Generation selected = acquire();
         if (selected == null) throw new IllegalStateException("OpenBao session closed");
         try {
-            return operation.apply(selected.session.vault());
+            return operation.apply(selected.session);
         } finally {
             release(selected);
         }
