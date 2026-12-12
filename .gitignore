@@ -47,3 +47,6 @@ bin/
 
 # IntelliJ
 .idea/
+
+# Secrets to be mounted
+secrets/
