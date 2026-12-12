@@ -9,9 +9,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
+
+import lombok.extern.slf4j.Slf4j;
 import org.aopalliance.intercept.MethodInterceptor;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.InvalidDataAccessResourceUsageException;
@@ -27,8 +27,8 @@ import org.springframework.vault.core.VaultOperations;
 import redis.clients.jedis.DefaultRedisCredentials;
 import redis.clients.jedis.RedisCredentials;
 
+@Slf4j
 final class RotatingRedisConnectionFactory implements RedisConnectionFactory, AutoCloseable {
-    private static final Logger LOG = LoggerFactory.getLogger(RotatingRedisConnectionFactory.class);
     private static final PassThroughExceptionTranslationStrategy EXCEPTIONS =
             new PassThroughExceptionTranslationStrategy(new JedisExceptionConverter());
 
@@ -148,9 +148,9 @@ final class RotatingRedisConnectionFactory implements RedisConnectionFactory, Au
                     retired.add(current);
                     current = replacement;
                 }
-                LOG.info("Switched to a verified Redis credential");
+                log.info("Switched to a verified Redis credential");
             } catch (RuntimeException failure) {
-                LOG.warn("Redis credential refresh failed ({}), retaining current pool", failure.getClass().getSimpleName());
+                log.warn("Redis credential refresh failed ({}), retaining current pool", failure.getClass().getSimpleName());
             }
         }
         retired.removeIf(generation -> {
@@ -166,12 +166,12 @@ final class RotatingRedisConnectionFactory implements RedisConnectionFactory, Au
         try {
             if (factory != null) factory.destroy();
         } catch (RuntimeException failure) {
-            LOG.warn("Could not close retired Jedis pool ({})", failure.getClass().getSimpleName());
+            log.warn("Could not close retired Jedis pool ({})", failure.getClass().getSimpleName());
         }
         try {
             session.revoke();
         } catch (RuntimeException failure) {
-            LOG.warn("Could not revoke Redis OpenBao session, its TTL still applies");
+            log.warn("Could not revoke Redis OpenBao session, its TTL still applies");
         }
     }
 

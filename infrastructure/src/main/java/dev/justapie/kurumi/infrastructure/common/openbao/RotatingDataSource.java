@@ -12,14 +12,14 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.Supplier;
 import java.util.function.Function;
+
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.vault.core.VaultOperations;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.datasource.AbstractDataSource;
 import org.springframework.scheduling.annotation.Scheduled;
 
+@Slf4j
 final class RotatingDataSource extends AbstractDataSource implements AutoCloseable {
-    private static final Logger LOG = LoggerFactory.getLogger(RotatingDataSource.class);
     private final Object routing = new Object();
     private final List<Generation> retired = new ArrayList<>();
     private final Supplier<OpenBaoSessions.Session> login;
@@ -124,10 +124,10 @@ final class RotatingDataSource extends AbstractDataSource implements AutoCloseab
                     retired.add(current);
                     current = replacement;
                 }
-                LOG.info("Switched to a verified PostgreSQL credential");
+                log.info("Switched to a verified PostgreSQL credential");
             }
         } catch (SQLException | RuntimeException ex) {
-            LOG.warn("PostgreSQL credential refresh failed ({}), retaining current pool", ex.getClass().getSimpleName());
+            log.warn("PostgreSQL credential refresh failed ({}), retaining current pool", ex.getClass().getSimpleName());
         }
         retired.removeIf(generation -> {
             synchronized (routing) {
@@ -143,7 +143,7 @@ final class RotatingDataSource extends AbstractDataSource implements AutoCloseab
         try {
             session.revoke();
         } catch (RuntimeException ex) {
-            LOG.warn("Could not revoke retired OpenBao session, its TTL still applies");
+            log.warn("Could not revoke retired OpenBao session, its TTL still applies");
         }
     }
 
