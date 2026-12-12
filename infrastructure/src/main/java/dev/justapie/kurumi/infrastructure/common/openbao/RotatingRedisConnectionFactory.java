@@ -79,9 +79,8 @@ final class RotatingRedisConnectionFactory implements RedisConnectionFactory, Au
                 if (!"PONG".equals(connection.ping())) throw new IllegalStateException("Redis PING failed");
             }
             var leaseEnd = issued.plusSeconds(secret.getLeaseDuration());
-            var end = leaseEnd.isBefore(session.expires()) ? leaseEnd : session.expires();
-            var rotateAt = issued.plus(Duration.between(issued, end).dividedBy(2));
-            if (!rotateAt.isAfter(clock.instant())) throw new IllegalStateException("Insufficient Redis lease lifetime");
+            var rotateAt = issued.plus(Duration.between(issued, leaseEnd).dividedBy(2));
+            if (!rotateAt.isAfter(clock.instant()) || !session.expires().isAfter(clock.instant())) throw new IllegalStateException("Insufficient Redis lease lifetime");
             return new Generation(candidate, session, rotateAt);
         } catch (RuntimeException failure) {
             dispose(candidate, session);
@@ -139,7 +138,7 @@ final class RotatingRedisConnectionFactory implements RedisConnectionFactory, Au
     @Scheduled(fixedDelayString = "${kurumi.rotation.poll-interval:5s}")
     synchronized void refresh() {
         if (current == null) return;
-        if (!clock.instant().isBefore(current.rotateAt)) {
+        if (current.session.needsReplacement(clock.instant()) || !clock.instant().isBefore(current.rotateAt)) {
             try {
                 var replacement = prepare();
                 synchronized (routing) {

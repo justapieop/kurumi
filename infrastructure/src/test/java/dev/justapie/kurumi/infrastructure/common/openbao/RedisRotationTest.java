@@ -30,10 +30,13 @@ class RedisRotationTest {
         var time = new AtomicReference<>(Instant.parse("2026-01-01T00:00:00Z"));
         var clock = mock(Clock.class);
         when(clock.instant()).thenAnswer(call -> time.get());
+        var renewal = new VaultResponse();
+        renewal.setAuth(Map.of("lease_duration", 40, "renewable", true));
+        when(original.write("auth/token/renew-self", Map.of())).thenReturn(renewal);
         var sessions = new ArrayDeque<>(List.of(
-                new OpenBaoSessions.Session(original, time.get().plusSeconds(40)),
-                new OpenBaoSessions.Session(invalid, time.get().plusSeconds(300)),
-                new OpenBaoSessions.Session(replacement, time.get().plusSeconds(300))));
+                new OpenBaoSessions.Session(original, time.get(), Duration.ofSeconds(40), true),
+                new OpenBaoSessions.Session(invalid, time.get(), Duration.ofSeconds(300), false),
+                new OpenBaoSessions.Session(replacement, time.get(), Duration.ofSeconds(300), false)));
         try (var redis = new RedisEndpoint(); var workers = Executors.newVirtualThreadPerTaskExecutor()) {
             when(original.write(eq("auth/token/revoke-self"), anyMap())).thenAnswer(call -> {
                 redis.credentials.remove("kurumi-old");
@@ -56,6 +59,11 @@ class RedisRotationTest {
                     verifyNoInteractions(invalid, replacement);
 
                     time.updateAndGet(now -> now.plusSeconds(1));
+                    client.refresh();
+                    verify(original).write("auth/token/renew-self", Map.of());
+                    verifyNoInteractions(invalid, replacement);
+
+                    time.updateAndGet(now -> now.plusSeconds(10));
                     client.refresh();
                     verify(invalid).write("auth/token/revoke-self", Map.of());
                     try (var fresh = client.getConnection()) {

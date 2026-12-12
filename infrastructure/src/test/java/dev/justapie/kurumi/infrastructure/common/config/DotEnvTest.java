@@ -31,6 +31,7 @@ class DotEnvTest {
                 OPENBAO_PORT=8200
                 OPENBAO_CA_RESOURCE=file:/run/secrets/ca.pem
                 OPENBAO_ROLE_ID=kurumi
+                OPENBAO_SECRET_ID_FILE=/run/secrets/secret-id
                 OPENBAO_WRAP_TOKEN_FILE=/run/secrets/postgres
                 OPENBAO_REDIS_WRAP_TOKEN_FILE=/run/secrets/redis
                 OPENBAO_DATABASE_ROLE=kurumi-postgres

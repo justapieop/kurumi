@@ -87,9 +87,8 @@ final class RotatingDataSource extends AbstractDataSource implements AutoCloseab
                 if (!connection.isValid(5)) throw new SQLException("Replacement database connection failed validation");
             }
             var leaseEnd = issued.plusSeconds(secret.getLeaseDuration());
-            var end = leaseEnd.isBefore(session.expires()) ? leaseEnd : session.expires();
-            var rotateAt = issued.plus(Duration.between(issued, end).dividedBy(2));
-            if (!rotateAt.isAfter(clock.instant())) throw new SQLException("Insufficient database lease lifetime");
+            var rotateAt = issued.plus(Duration.between(issued, leaseEnd).dividedBy(2));
+            if (!rotateAt.isAfter(clock.instant()) || !session.expires().isAfter(clock.instant())) throw new SQLException("Insufficient database lease lifetime");
             return new Generation(pool, session, rotateAt);
         } catch (RuntimeException | SQLException failure) {
             if (pool != null) pool.close();
@@ -118,7 +117,7 @@ final class RotatingDataSource extends AbstractDataSource implements AutoCloseab
     synchronized void refresh() {
         if (current == null) return;
         try {
-            if (!clock.instant().isBefore(current.rotateAt)) {
+            if (current.session.needsReplacement(clock.instant()) || !clock.instant().isBefore(current.rotateAt)) {
                 var replacement = prepare();
                 synchronized (routing) {
                     retired.add(current);

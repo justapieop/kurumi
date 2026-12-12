@@ -7,6 +7,7 @@ import dev.justapie.kurumi.infrastructure.common.security.TokenSigning.TokenKeys
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.Clock;
+import java.util.Set;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.bind.Bindable;
 import org.springframework.boot.context.properties.bind.Binder;
@@ -33,7 +34,12 @@ class ProductionConnections {
             @Value("${spring.cloud.vault.scheme}") String scheme,
             @Value("${spring.cloud.vault.ssl.trust-store}") String ca,
             @Value("${spring.cloud.vault.app-role.role-id}") String role,
-            @Value("${kurumi.openbao.wrap-token-file}") Path wrapper) {
+            @Value("${kurumi.openbao.wrap-token-file}") Path wrapper,
+            @Value("${OPENBAO_SECRET_ID_FILE:}") String secretFile) {
+        if (!secretFile.isBlank() && "http".equals(scheme)
+                && !Set.of("127.0.0.1", "localhost", "::1").contains(host)) {
+            throw new IllegalArgumentException("Reusable AppRole SecretIDs require HTTPS outside loopback");
+        }
         var ssl = switch (scheme) {
             case "http" -> SslConfiguration.unconfigured();
             case "https" -> {
@@ -46,8 +52,9 @@ class ProductionConnections {
         var endpoint = VaultEndpoint.create(host, port);
         endpoint.setScheme(scheme);
         var requestFactory = ClientHttpRequestFactoryFactory.create(new ClientOptions(), ssl);
-        return new OpenBaoSessions(RestTemplateBuilder.builder().endpoint(endpoint).requestFactory(requestFactory),
-                role, wrapper, Clock.systemUTC());
+        var client = RestTemplateBuilder.builder().endpoint(endpoint).requestFactory(requestFactory);
+        return new OpenBaoSessions(client, role, wrapper, Clock.systemUTC(),
+                secretFile.isBlank() ? null : Path.of(secretFile));
     }
 
     @Bean

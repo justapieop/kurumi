@@ -56,9 +56,9 @@ class ProductionConnectionsTest {
             var sessions = mock(OpenBaoSessions.class);
             when(sessions.clock()).thenReturn(clock);
             when(sessions.login()).thenAnswer(call ->
-                    new OpenBaoSessions.Session(vault, clock.instant().plusSeconds(600)));
+                    new OpenBaoSessions.Session(vault, clock.instant(), Duration.ofSeconds(600), false));
             when(sessions.login(any(Path.class))).thenAnswer(call ->
-                    new OpenBaoSessions.Session(vault, clock.instant().plusSeconds(600)));
+                    new OpenBaoSessions.Session(vault, clock.instant(), Duration.ofSeconds(600), false));
             return sessions;
         }
     }

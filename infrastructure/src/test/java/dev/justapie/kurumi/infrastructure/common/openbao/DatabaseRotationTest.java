@@ -8,24 +8,60 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.DriverManager;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.io.DefaultResourceLoader;
+import org.springframework.vault.core.VaultOperations;
+import org.springframework.vault.support.VaultResponse;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class DatabaseRotationTest {
     @Test
-    void keepsTransactionAndItsSessionUntilReturn(@TempDir Path directory) throws Exception {
-        var wrapper = Files.writeString(directory.resolve("wrap-token"), "wrap-1");
+    void retriesRenewalAndReplacesSessionAtMaximumLifetime() {
+        var vault = mock(VaultOperations.class);
+        var session = new OpenBaoSessions.Session(vault, Instant.EPOCH, Duration.ofSeconds(60), true);
+        var capped = new VaultResponse();
+        capped.setAuth(Map.of("lease_duration", 25, "renewable", true));
+        when(vault.write("auth/token/renew-self", Map.of()))
+                .thenThrow(new IllegalStateException("unavailable")).thenReturn(capped);
+        assertFalse(session.needsReplacement(Instant.EPOCH.plusSeconds(29)));
+        verifyNoInteractions(vault);
+        assertFalse(session.needsReplacement(Instant.EPOCH.plusSeconds(30)));
+        assertTrue(session.needsReplacement(Instant.EPOCH.plusSeconds(35)));
+        assertTrue(session.needsReplacement(Instant.EPOCH.plusSeconds(40)));
+        verify(vault, times(2)).write("auth/token/renew-self", Map.of());
+    }
+
+    @Test
+    void persistentRenewalFailureLeavesTimeForNewLogin() {
+        var vault = mock(VaultOperations.class);
+        var session = new OpenBaoSessions.Session(vault, Instant.EPOCH, Duration.ofSeconds(60), true);
+        when(vault.write("auth/token/renew-self", Map.of())).thenThrow(new IllegalStateException("unavailable"));
+        assertFalse(session.needsReplacement(Instant.EPOCH.plusSeconds(30)));
+        assertTrue(session.needsReplacement(Instant.EPOCH.plusSeconds(45)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void keepsTransactionAndItsSessionUntilReturn(boolean reusable, @TempDir Path directory) throws Exception {
+        var wrapper = directory.resolve("wrap-token");
+        var secret = directory.resolve("secret-id");
+        if (reusable) Files.writeString(secret, "bootstrap-value\n");
+        else Files.writeString(wrapper, "wrap-1");
+        var renewals = new AtomicInteger();
         var now = new AtomicReference<>(Instant.EPOCH);
         var clock = mock(Clock.class);
         when(clock.instant()).thenAnswer(invocation -> now.get());
@@ -38,13 +74,18 @@ class DatabaseRotationTest {
             String json = switch (exchange.getRequestURI().getPath()) {
                 case "/v1/sys/wrapping/unwrap" -> ("wrap-" + (loginCount.get() + 1)).equals(token)
                         ? "{\"data\":{\"secret_id\":\"secret\"}}" : null;
-                case "/v1/auth/approle/login" -> input.contains("role-id") && input.contains("secret")
+                case "/v1/auth/approle/login" -> input.contains("role-id") && input.contains(reusable ? "bootstrap-value" : "secret")
                         ? "{\"auth\":{\"client_token\":\"session-" + loginCount.incrementAndGet()
-                            + "\",\"lease_duration\":60,\"token_type\":\"service\"}}" : null;
+                            + "\",\"renewable\":" + reusable + ",\"lease_duration\":60,\"token_type\":\"service\"}}" : null;
+                case "/v1/auth/token/renew-self" -> {
+                    if (!"session-1".equals(token)) yield null;
+                    renewals.incrementAndGet();
+                    yield "{\"auth\":{\"renewable\":true,\"lease_duration\":80}}";
+                }
                 case "/v1/database/creds/kurumi-postgres" -> {
                     int id = loginCount.get();
                     yield ("session-" + id).equals(token) ? "{\"lease_id\":\"db/" + id
-                            + "\",\"lease_duration\":3600,\"data\":{\"username\":\"user" + id + "\",\"password\":\"pw\"}}" : null;
+                            + "\",\"lease_duration\":180,\"data\":{\"username\":\"user" + id + "\",\"password\":\"pw\"}}" : null;
                 }
                 case "/v1/auth/token/revoke-self" -> {
                     revoked.add(token);
@@ -59,8 +100,8 @@ class DatabaseRotationTest {
         });
         bao.start();
         var configured = new ProductionConnections().openBaoSessions(new DefaultResourceLoader(),
-                "127.0.0.1", bao.getAddress().getPort(), "http", "", "role-id", wrapper);
-        var sessions = new OpenBaoSessions(configured.client(), "role-id", wrapper, clock);
+                "127.0.0.1", bao.getAddress().getPort(), "http", "", "role-id", wrapper, reusable ? secret.toString() : "");
+        var sessions = new OpenBaoSessions(configured.client(), "role-id", wrapper, clock, configured.secretFile());
         String url = "jdbc:h2:mem:" + UUID.randomUUID();
         try (var admin = DriverManager.getConnection(url, "sa", ""); var sql = admin.createStatement()) {
             sql.execute("create table events(id int)");
@@ -80,13 +121,23 @@ class DatabaseRotationTest {
                     first.setAutoCommit(false);
                     ongoing.executeUpdate("insert into events values (1)");
                     now.set(Instant.EPOCH.plusSeconds(31)); // Parent token expires before the database lease.
-                    Files.writeString(wrapper, "wrap-2");
+                    if (reusable) {
+                        source.refresh();
+                        now.set(Instant.EPOCH.plusSeconds(70));
+                        source.refresh();
+                        assertEquals(1, renewals.get());
+                        now.set(Instant.EPOCH.plusSeconds(71));
+                        source.refresh();
+                        assertEquals(2, renewals.get());
+                        assertEquals(1, loginCount.get());
+                        now.set(Instant.EPOCH.plusSeconds(90));
+                    } else Files.writeString(wrapper, "wrap-2");
                     source.refresh(); // user2 is deliberately absent in the database.
                     assertEquals(List.of("session-2"), revoked);
                     try (var stillOld = source.getConnection()) {
                         assertEquals("USER1", stillOld.getMetaData().getUserName());
                     }
-                    Files.writeString(wrapper, "wrap-3");
+                    if (!reusable) Files.writeString(wrapper, "wrap-3");
                     source.refresh();
                     try (var fresh = source.getConnection()) {
                         assertEquals("USER3", fresh.getMetaData().getUserName());
@@ -103,6 +154,12 @@ class DatabaseRotationTest {
                 }
             }
             assertTrue(revoked.contains("session-3"));
+            if (reusable) {
+                // Fresh application state and the Redis login path need no wrapper.
+                configured.login(directory.resolve("missing-redis-wrapper")).revoke();
+                assertEquals(4, loginCount.get());
+                assertFalse(Files.exists(wrapper));
+            }
         } finally {
             bao.stop(0);
         }
