@@ -77,9 +77,14 @@ public class ProductionConnections {
     }
 
     @Bean
+    public SecretIdRotation secretIdRotation(RotatingDataSource database, OpenBaoSessions sessions) {
+        return new SecretIdRotation(database, sessions);
+    }
+
+    @Bean
     public ThreadPoolTaskScheduler taskScheduler() {
         var scheduler = new ThreadPoolTaskScheduler();
-        scheduler.setPoolSize(2);
+        scheduler.setPoolSize(3);
         scheduler.setThreadNamePrefix("credential-refresh-");
         return scheduler;
     }
