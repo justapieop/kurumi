@@ -31,7 +31,7 @@ public final class Migrate {
         }
     }
 
-    static FluentConfiguration prompt(String mode, String defaultUrl, Function<String, String> readLine,
+    public static FluentConfiguration prompt(String mode, String defaultUrl, Function<String, String> readLine,
                                       Supplier<char[]> readPassword) {
         String label = "PostgreSQL URL (postgresql://host:port/database)";
         if (defaultUrl != null && !defaultUrl.isBlank()) {
@@ -57,12 +57,12 @@ public final class Migrate {
         }
     }
 
-    static FluentConfiguration config(String mode) {
+    public static FluentConfiguration config(String mode) {
         return Flyway.configure().locations("filesystem:scripts/sql").failOnMissingLocations(true)
                 .validateMigrationNaming(true).baselineVersion("0").baselineOnMigrate("baseline".equals(mode));
     }
 
-    static void run(FluentConfiguration config, String mode) {
+    public static void run(FluentConfiguration config, String mode) {
         var flyway = config.load();
         switch (mode) {
             case "info" -> {

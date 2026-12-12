@@ -8,7 +8,7 @@ import org.flywaydb.core.api.FlywayException;
 import org.junit.jupiter.api.Test;
 import org.postgresql.ds.PGSimpleDataSource;
 
-class MigrateTest {
+public class MigrateTest {
     private final String url = "jdbc:h2:mem:" + UUID.randomUUID()
             + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;NON_KEYWORDS=VALUE";
 
@@ -17,7 +17,7 @@ class MigrateTest {
     }
 
     @Test
-    void infoDoesNotApplySqlAndRepeatedRunsApplyV1Once() throws Exception {
+    public void infoDoesNotApplySqlAndRepeatedRunsApplyV1Once() throws Exception {
         try (var db = DriverManager.getConnection(url, "sa", ""); var sql = db.createStatement()) {
             execute("info");
             assertFalse(sql.executeQuery("SELECT 1 FROM information_schema.tables WHERE table_schema='public'").next());
@@ -32,7 +32,7 @@ class MigrateTest {
     }
 
     @Test
-    void legacySchemaNeedsExplicitBaselineAndRetainsData() throws Exception {
+    public void legacySchemaNeedsExplicitBaselineAndRetainsData() throws Exception {
         try (var db = DriverManager.getConnection(url, "sa", ""); var sql = db.createStatement()) {
             sql.execute("CREATE TABLE users (value varchar(255) PRIMARY KEY)");
             sql.execute("INSERT INTO users VALUES ('existing')");
@@ -45,7 +45,7 @@ class MigrateTest {
     }
 
     @Test
-    void promptsForFreshCredentialsWithDefaultOrExplicitUrl() {
+    public void promptsForFreshCredentialsWithDefaultOrExplicitUrl() {
         for (String input : List.of("", "postgresql://other:5432/kurumi?sslmode=require")) {
             var answers = new ArrayDeque<>(List.of(input, "migrator"));
             var password = " example password ".toCharArray();
@@ -63,7 +63,7 @@ class MigrateTest {
     }
 
     @Test
-    void rejectsMissingInputsAndCredentialsInUrls() {
+    public void rejectsMissingInputsAndCredentialsInUrls() {
         for (String url : List.of("", "postgresql://user:private@host/db", "postgresql://host/db?password=private")) {
             var error = assertThrows(IllegalArgumentException.class, () ->
                     Migrate.prompt("migrate", url, label -> {
