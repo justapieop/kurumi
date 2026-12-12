@@ -17,9 +17,9 @@ import org.springframework.vault.support.VaultResponse;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-class RedisRotationTest {
+public class RedisRotationTest {
     @Test
-    void keepsInFlightCommandUntilItsLeaseCanBeRevokedAndRoutesNewBorrowsToVerifiedLease() throws Exception {
+    public void keepsInFlightCommandUntilItsLeaseCanBeRevokedAndRoutesNewBorrowsToVerifiedLease() throws Exception {
         var original = mock(VaultOperations.class);
         var invalid = mock(VaultOperations.class);
         var replacement = mock(VaultOperations.class);
@@ -91,7 +91,7 @@ class RedisRotationTest {
         }
     }
 
-    static VaultResponse lease(String username, String password) {
+    public static VaultResponse lease(String username, String password) {
         var response = new VaultResponse();
         response.setLeaseId("database/creds/kurumi-redis/" + username);
         response.setLeaseDuration(60);
@@ -100,16 +100,16 @@ class RedisRotationTest {
     }
 
     // Minimal RESP endpoint to exercise the actual Jedis authentication and reconnect paths.
-    static final class RedisEndpoint implements AutoCloseable {
+    public static final class RedisEndpoint implements AutoCloseable {
         private final ServerSocket server;
-        final Map<String, String> credentials = new ConcurrentHashMap<>(Map.of("kurumi-old", "old", "kurumi-new", "new"));
-        final AtomicReference<String> lastAuthenticated = new AtomicReference<>();
-        final Map<String, String> values = new ConcurrentHashMap<>();
-        final AtomicBoolean holdNextPing = new AtomicBoolean();
-        final CountDownLatch entered = new CountDownLatch(1);
-        final CountDownLatch release = new CountDownLatch(1);
+        private final Map<String, String> credentials = new ConcurrentHashMap<>(Map.of("kurumi-old", "old", "kurumi-new", "new"));
+        public final AtomicReference<String> lastAuthenticated = new AtomicReference<>();
+        public final Map<String, String> values = new ConcurrentHashMap<>();
+        private final AtomicBoolean holdNextPing = new AtomicBoolean();
+        private final CountDownLatch entered = new CountDownLatch(1);
+        private final CountDownLatch release = new CountDownLatch(1);
 
-        RedisEndpoint() throws IOException {
+        public RedisEndpoint() throws IOException {
             server = new ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"));
             Thread.startVirtualThread(() -> {
                 while (!server.isClosed()) {
@@ -123,7 +123,7 @@ class RedisRotationTest {
             });
         }
 
-        int port() { return server.getLocalPort(); }
+        public int port() { return server.getLocalPort(); }
 
         private void serve(Socket socket) {
             // ISO-8859-1 maps each RESP payload byte to one char, including serialized cache values.

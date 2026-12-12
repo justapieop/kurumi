@@ -37,48 +37,48 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 public class UseCaseAuthorizationTest {
     public interface PublicUseCase {
         @AllowAnonymous
-        String execute();
+        public String execute();
     }
 
     public interface AuthenticatedUseCase {
         @RequireAuthentication
-        String execute();
+        public String execute();
     }
 
     public interface ProtectedUseCase {
         @RequirePermission(Permission.Super)
-        String execute();
+        public String execute();
     }
 
     public interface UnclassifiedUseCase {
-        String execute();
+        public String execute();
     }
 
     public interface ConflictingUseCase {
         @AllowAnonymous
         @RequireAuthentication
-        String execute();
+        public String execute();
     }
 
     public interface EmptyPermissionsUseCase {
         @RequirePermission({})
-        String execute();
+        public String execute();
     }
 
     public interface MultiPermissionUseCase {
         @RequirePermission({Permission.RoleCreate, Permission.RoleDelete})
-        String execute();
+        public String execute();
     }
 
     private final UseCaseAuthorization authorization = new UseCaseAuthorization();
 
     @AfterEach
-    void clearSecurityContext() {
+    public void clearSecurityContext() {
         SecurityContextHolder.clearContext();
     }
 
     @Test
-    void anonymousCallsCanOnlyEnterPublicUseCases() {
+    public void anonymousCallsCanOnlyEnterPublicUseCases() {
         var publicUseCase = authorization.protect(PublicUseCase.class, () -> "public");
         var authenticated = authorization.protect(AuthenticatedUseCase.class, () -> "signed in");
 
@@ -98,7 +98,7 @@ public class UseCaseAuthorizationTest {
     }
 
     @Test
-    void nestedProtectedCallsUseTheOuterCallerAndRejectBeforeDelegating() throws Exception {
+    public void nestedProtectedCallsUseTheOuterCallerAndRejectBeforeDelegating() throws Exception {
         var calls = new AtomicInteger();
         var inner = authorization.protect(ProtectedUseCase.class, () -> {
             calls.incrementAndGet();
@@ -124,7 +124,7 @@ public class UseCaseAuthorizationTest {
     }
 
     @Test
-    void rejectsInvalidAccessPolicies() {
+    public void rejectsInvalidAccessPolicies() {
         assertThrows(IllegalArgumentException.class,
                 () -> authorization.protect(UnclassifiedUseCase.class, () -> "unclassified"));
         assertThrows(IllegalArgumentException.class,
@@ -134,7 +134,7 @@ public class UseCaseAuthorizationTest {
     }
 
     @Test
-    void missingAccessPolicyPreventsContextStartup() {
+    public void missingAccessPolicyPreventsContextStartup() {
         try (var context = new AnnotationConfigApplicationContext()) {
             context.registerBean(UnclassifiedUseCase.class,
                     () -> authorization.protect(UnclassifiedUseCase.class, () -> "unclassified"));
@@ -145,7 +145,7 @@ public class UseCaseAuthorizationTest {
     }
 
     @Test
-    void checksEveryPermissionAndItsPrerequisites() throws Exception {
+    public void checksEveryPermissionAndItsPrerequisites() throws Exception {
         var useCase = authorization.protect(MultiPermissionUseCase.class, () -> "authorized");
         var withoutPrerequisite = role(true, Permission.RoleCreate, Permission.RoleDelete);
         var missingPermission = role(true, Permission.RoleRead, Permission.RoleCreate);
@@ -160,7 +160,7 @@ public class UseCaseAuthorizationTest {
     }
 
     @TestFactory
-    Stream<DynamicTest> everyApplicationUseCaseDeclaresAnExplicitAccessPolicy() {
+    public Stream<DynamicTest> everyApplicationUseCaseDeclaresAnExplicitAccessPolicy() {
         var scanner = new ClassPathScanningCandidateComponentProvider(false) {
             @Override
             protected boolean isCandidateComponent(AnnotatedBeanDefinition bean) {

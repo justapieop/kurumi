@@ -28,9 +28,9 @@ import org.springframework.vault.support.VaultResponse;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-class DatabaseRotationTest {
+public class DatabaseRotationTest {
     @Test
-    void retriesRenewalAndReplacesSessionAtMaximumLifetime() {
+    public void retriesRenewalAndReplacesSessionAtMaximumLifetime() {
         var vault = mock(VaultOperations.class);
         var session = new OpenBaoSessions.Session(vault, Instant.EPOCH, Duration.ofSeconds(60), true);
         var capped = new VaultResponse();
@@ -46,7 +46,7 @@ class DatabaseRotationTest {
     }
 
     @Test
-    void persistentRenewalFailureLeavesTimeForNewLogin() {
+    public void persistentRenewalFailureLeavesTimeForNewLogin() {
         var vault = mock(VaultOperations.class);
         var session = new OpenBaoSessions.Session(vault, Instant.EPOCH, Duration.ofSeconds(60), true);
         when(vault.write("auth/token/renew-self", Map.of())).thenThrow(new IllegalStateException("unavailable"));
@@ -56,7 +56,7 @@ class DatabaseRotationTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void keepsTransactionAndItsSessionUntilReturn(boolean reusable, @TempDir Path directory) throws Exception {
+    public void keepsTransactionAndItsSessionUntilReturn(boolean reusable, @TempDir Path directory) throws Exception {
         var wrapper = directory.resolve("wrap-token");
         var secret = directory.resolve("secret-id");
         if (reusable) Files.writeString(secret, "bootstrap-value\n");

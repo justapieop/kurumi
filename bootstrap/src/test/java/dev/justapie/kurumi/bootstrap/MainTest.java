@@ -31,7 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("test")
-class MainTest {
+public class MainTest {
 
     @LocalServerPort
     private int port;
@@ -40,7 +40,7 @@ class MainTest {
     private CreateRoleUseCase createRole;
 
     @Test
-    void onlySuperMayIssueTokens(@Autowired SignTokenUseCase tokens, @Autowired UseCaseAuthorization authorization)
+    public void onlySuperMayIssueTokens(@Autowired SignTokenUseCase tokens, @Autowired UseCaseAuthorization authorization)
             throws Exception {
         assertThrows(UseCaseAccessDeniedException.class, () -> tokens.signToken("example"));
         assertThrows(UseCaseAccessDeniedException.class, () ->
@@ -53,7 +53,7 @@ class MainTest {
     }
 
     @Test
-    void registeredRoleUseCaseChecksSecurityBeforeInvokingItsService() {
+    public void registeredRoleUseCaseChecksSecurityBeforeInvokingItsService() {
         var denial = assertThrows(UseCaseAccessDeniedException.class,
                 () -> createRole.createNewRole("Unexpected role", null, true));
         assertEquals(UseCaseAccessDeniedException.Reason.AUTHENTICATION_REQUIRED, denial.reason());
@@ -61,7 +61,7 @@ class MainTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"/actuator/health", "/actuator/health/liveness", "/actuator/health/readiness"})
-    void healthEndpointsAreUp(String path) throws Exception {
+    public void healthEndpointsAreUp(String path) throws Exception {
         try (var client = HttpClient.newHttpClient()) {
             var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
                     .timeout(Duration.ofSeconds(10))

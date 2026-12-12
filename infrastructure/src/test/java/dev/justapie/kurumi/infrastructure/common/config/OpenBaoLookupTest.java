@@ -14,10 +14,10 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
-class OpenBaoLookupTest {
+public class OpenBaoLookupTest {
     @ParameterizedTest
     @ValueSource(strings = {"dev", "test"})
-    void localProfilesUseDirectCredentials(String profile, @TempDir Path directory) throws Exception {
+    public void localProfilesUseDirectCredentials(String profile, @TempDir Path directory) throws Exception {
         Path file = Files.writeString(directory.resolve(".env"), """
                 DB_URL=postgresql://postgres.local:5432/kurumi
                 DB_USERNAME=local-db

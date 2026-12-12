@@ -10,9 +10,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.security.oauth2.jwt.JwtException;
 import static org.junit.jupiter.api.Assertions.*;
 
-class TokenVerificationTest {
+public class TokenVerificationTest {
     @Test
-    void requiresTrustedKidIssuerAndValidTimestamps() throws Exception {
+    public void requiresTrustedKidIssuerAndValidTimestamps() throws Exception {
         var config = new TokenSigning();
         var keys = config.localSigningKey();
         var key = keys.current().get();

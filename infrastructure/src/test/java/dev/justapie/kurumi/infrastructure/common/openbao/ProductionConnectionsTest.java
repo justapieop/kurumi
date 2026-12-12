@@ -43,16 +43,16 @@ import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-class ProductionConnectionsTest {
+public class ProductionConnectionsTest {
     @TestConfiguration(proxyBeanMethods = false)
-    static class SessionsFixture {
+    public static class SessionsFixture {
         @Bean
-        CachedService cachedService() {
+        public CachedService cachedService() {
             return new CachedService();
         }
         @Bean
         @Primary
-        OpenBaoSessions fixtureSessions(VaultOperations vault, Clock clock) {
+        public OpenBaoSessions fixtureSessions(VaultOperations vault, Clock clock) {
             var sessions = mock(OpenBaoSessions.class);
             when(sessions.clock()).thenReturn(clock);
             when(sessions.login()).thenAnswer(call ->
@@ -63,7 +63,7 @@ class ProductionConnectionsTest {
         }
     }
 
-    static class CachedService {
+    public static class CachedService {
         private final AtomicInteger calls = new AtomicInteger();
 
         @Cacheable("example")
@@ -74,7 +74,7 @@ class ProductionConnectionsTest {
     }
 
     @Test
-    void rejectsMissingIncompleteAndUnsafeResourceEntries() {
+    public void rejectsMissingIncompleteAndUnsafeResourceEntries() {
         var vault = mock(VaultOperations.class);
         var config = mock(VaultVersionedKeyValueOperations.class);
         when(vault.opsForVersionedKeyValue("kurumi-config")).thenReturn(config);
@@ -88,7 +88,7 @@ class ProductionConnectionsTest {
     }
 
     @Test
-    void onlyMissingKvUrlsUseLocalSettings() {
+    public void onlyMissingKvUrlsUseLocalSettings() {
         var vault = mock(VaultOperations.class);
         var config = mock(VaultVersionedKeyValueOperations.class);
         when(vault.opsForVersionedKeyValue("kurumi-config")).thenReturn(config);
@@ -103,7 +103,7 @@ class ProductionConnectionsTest {
     }
 
     @Test
-    void productionClientsUseOpenBaoAndRefreshOnSchedule(@TempDir Path directory) throws Exception {
+    public void productionClientsUseOpenBaoAndRefreshOnSchedule(@TempDir Path directory) throws Exception {
         var vault = mock(VaultOperations.class);
         var lease = new VaultResponse();
         lease.setLeaseDuration(600);

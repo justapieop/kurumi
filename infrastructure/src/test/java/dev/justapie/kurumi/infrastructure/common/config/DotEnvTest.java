@@ -8,8 +8,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.*;
 
-class DotEnvTest {
-    @TempDir Path directory;
+public class DotEnvTest {
+    @TempDir protected Path directory;
 
     @ParameterizedTest
     @ValueSource(strings = {"spring.datasource.username=user",
@@ -19,13 +19,13 @@ class DotEnvTest {
             "OPENBAO_SCHEME=ftp", "OPENBAO_PORT=0", "OPENBAO_PORT=65536", "OPENBAO_TOKEN=secret",
             "REDIS_URL=redis://user:password@local", "REDIS_URL=http://cache", "REDIS_URL=redis://cache:65536",
             "REDIS_URL=redis://cache/-1", "REDIS_URL=redis://cache/0?password=example"})
-    void rejectsUnsupportedSettings(String input) throws Exception {
+    public void rejectsUnsupportedSettings(String input) throws Exception {
         Path file = Files.writeString(directory.resolve(".env"), input);
         assertThrows(IllegalArgumentException.class, () -> DotEnv.read(file));
     }
 
     @Test
-    void acceptsRedisUrlWithTlsAndDatabase() throws Exception {
+    public void acceptsRedisUrlWithTlsAndDatabase() throws Exception {
         var file = Files.writeString(directory.resolve(".env"), "REDIS_URL=rediss://cache.local:6380/3");
         var settings = DotEnv.read(file);
         assertEquals(new RedisEndpoint("cache.local", 6380, true, 3),
@@ -34,7 +34,7 @@ class DotEnvTest {
     }
 
     @Test
-    void acceptsOpenBaoSettingsWithoutLocalDatabaseUrl() throws Exception {
+    public void acceptsOpenBaoSettingsWithoutLocalDatabaseUrl() throws Exception {
         Path file = Files.writeString(directory.resolve(".env"), """
                 PROFILE=prod
                 OPENBAO_SCHEME=http
@@ -54,7 +54,7 @@ class DotEnvTest {
     }
 
     @Test
-    void acceptsMissingFileAndSupportedSettings() throws Exception {
+    public void acceptsMissingFileAndSupportedSettings() throws Exception {
         Path file = directory.resolve(".env");
         assertTrue(DotEnv.read(file).isEmpty());
         String url = "postgresql://db:5432/app?sslmode=verify-full";
@@ -73,7 +73,7 @@ class DotEnvTest {
     }
 
     @Test
-    void reportsMalformedLinesWithoutExposingTheirContents() throws Exception {
+    public void reportsMalformedLinesWithoutExposingTheirContents() throws Exception {
         Path file = Files.writeString(directory.resolve(".env"), "DB_PASSWORD sample-secret");
         var error = assertThrows(IllegalArgumentException.class, () -> DotEnv.read(file));
         assertFalse(error.getMessage().contains("sample-secret"));
