@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
+import java.util.function.BiFunction;
 import java.util.function.Supplier;
 import org.aopalliance.intercept.MethodInterceptor;
 import org.slf4j.Logger;
@@ -22,6 +23,7 @@ import org.springframework.data.redis.connection.RedisSentinelConnection;
 import org.springframework.data.redis.connection.jedis.JedisConnectionFactory;
 import org.springframework.data.redis.connection.jedis.JedisExceptionConverter;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.vault.core.VaultOperations;
 import redis.clients.jedis.DefaultRedisCredentials;
 import redis.clients.jedis.RedisCredentials;
 
@@ -33,8 +35,8 @@ final class RotatingRedisConnectionFactory implements RedisConnectionFactory, Au
     private final Object routing = new Object();
     private final List<Generation> retired = new ArrayList<>();
     private final Supplier<OpenBaoSessions.Session> login;
-    private final Function<RedisCredentials, JedisConnectionFactory> factory;
-    private final String path;
+    private final BiFunction<VaultOperations, RedisCredentials, JedisConnectionFactory> factory;
+    private final Function<VaultOperations, String> role;
     private final Clock clock;
     private Generation current;
 
@@ -52,11 +54,11 @@ final class RotatingRedisConnectionFactory implements RedisConnectionFactory, Au
     }
 
     RotatingRedisConnectionFactory(Supplier<OpenBaoSessions.Session> login,
-            Function<RedisCredentials, JedisConnectionFactory> factory, String role, Clock clock) {
-        if (!role.matches("[A-Za-z0-9_-]+")) throw new IllegalArgumentException("Invalid OpenBao Redis role name");
+            BiFunction<VaultOperations, RedisCredentials, JedisConnectionFactory> factory,
+            Function<VaultOperations, String> role, Clock clock) {
         this.login = login;
         this.factory = factory;
-        this.path = "database/creds/" + role;
+        this.role = role;
         this.clock = clock;
         this.current = prepare();
     }
@@ -65,6 +67,7 @@ final class RotatingRedisConnectionFactory implements RedisConnectionFactory, Au
         var session = login.get();
         JedisConnectionFactory candidate = null;
         try {
+            var path = "database/creds/" + role.apply(session.vault());
             var issued = clock.instant();
             var secret = session.vault().read(path);
             if (secret == null || secret.getLeaseDuration() <= 0 || secret.getLeaseId() == null
@@ -72,7 +75,7 @@ final class RotatingRedisConnectionFactory implements RedisConnectionFactory, Au
                 throw new IllegalStateException("OpenBao did not return a Redis credential lease");
             }
             var data = secret.getRequiredData();
-            candidate = factory.apply(new DefaultRedisCredentials(OpenBaoSessions.required(data, "username"),
+            candidate = factory.apply(session.vault(), new DefaultRedisCredentials(OpenBaoSessions.required(data, "username"),
                     OpenBaoSessions.required(data, "password").toCharArray()));
             candidate.afterPropertiesSet();
             try (var connection = candidate.getConnection()) {

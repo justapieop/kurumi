@@ -68,6 +68,12 @@ class DatabaseRotationTest {
         var loginCount = new AtomicInteger();
         List<String> revoked = Collections.synchronizedList(new ArrayList<>());
         var bao = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        bao.createContext("/v1/kurumi-config/data/prod/postgres", exchange -> {
+            byte[] body = "{\"errors\":[]}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(404, body.length);
+            try (var out = exchange.getResponseBody()) { out.write(body); }
+        });
         bao.createContext("/v1/", exchange -> {
             String token = exchange.getRequestHeaders().getFirst("X-Vault-Token");
             String input = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
@@ -111,12 +117,12 @@ class DatabaseRotationTest {
             }
             try (var source = new RotatingDataSource(sessions::login, vault -> {
                 var pool = new HikariConfig();
-                pool.setJdbcUrl(url);
+                pool.setJdbcUrl(OpenBaoResources.url(vault, "prod/postgres", "DB_URL", url));
                 pool.setMaximumPoolSize(2);
                 pool.setMinimumIdle(0);
                 pool.setConnectionTimeout(500);
                 return pool;
-            }, "kurumi-postgres", clock)) {
+            }, vault -> "kurumi-postgres", clock)) {
                 try (var first = source.getConnection(); var ongoing = first.createStatement()) {
                     first.setAutoCommit(false);
                     ongoing.executeUpdate("insert into events values (1)");

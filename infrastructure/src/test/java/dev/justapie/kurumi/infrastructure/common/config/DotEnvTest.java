@@ -45,8 +45,6 @@ class DotEnvTest {
                 OPENBAO_SECRET_ID_FILE=/run/secrets/secret-id
                 OPENBAO_WRAP_TOKEN_FILE=/run/secrets/postgres
                 OPENBAO_REDIS_WRAP_TOKEN_FILE=/run/secrets/redis
-                OPENBAO_DATABASE_ROLE=kurumi-postgres
-                OPENBAO_REDIS_ROLE=kurumi-redis
                 """);
         var settings = DotEnv.read(file);
         assertEquals("http", settings.getProperty("OPENBAO_SCHEME"));

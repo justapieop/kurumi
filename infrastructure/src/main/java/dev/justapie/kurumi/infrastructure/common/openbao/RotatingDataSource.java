@@ -24,7 +24,7 @@ final class RotatingDataSource extends AbstractDataSource implements AutoCloseab
     private final List<Generation> retired = new ArrayList<>();
     private final Supplier<OpenBaoSessions.Session> login;
     private final Function<VaultOperations, HikariConfig> poolConfig;
-    private final String path;
+    private final Function<VaultOperations, String> role;
     private final Clock clock;
     private volatile Generation current;
 
@@ -42,10 +42,10 @@ final class RotatingDataSource extends AbstractDataSource implements AutoCloseab
     }
 
     RotatingDataSource(Supplier<OpenBaoSessions.Session> login, Function<VaultOperations, HikariConfig> poolConfig,
-                       String role, Clock clock) throws SQLException {
+                       Function<VaultOperations, String> role, Clock clock) throws SQLException {
         this.login = login;
         this.poolConfig = poolConfig;
-        this.path = "database/creds/" + role;
+        this.role = role;
         this.clock = clock;
         this.current = prepare();
     }
@@ -77,6 +77,7 @@ final class RotatingDataSource extends AbstractDataSource implements AutoCloseab
         var session = login.get();
         HikariDataSource pool = null;
         try {
+            var path = "database/creds/" + role.apply(session.vault());
             var config = poolConfig.apply(session.vault());
             var issued = clock.instant();
             var secret = Objects.requireNonNull(session.vault().read(path), "Missing database lease");

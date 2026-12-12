@@ -45,7 +45,8 @@ class RedisRotationTest {
             var settings = new RedisConnections(
                     "127.0.0.1", redis.port(), 0, false, Duration.ofSeconds(10));
             try (var client = new RotatingRedisConnectionFactory(sessions::remove,
-                    credentials -> settings.factory(credentials.getUser(), credentials.getPassword()), "kurumi-redis", clock)) {
+                    (vault, credentials) -> settings.factory(credentials.getUser(), credentials.getPassword()),
+                    vault -> "kurumi-redis", clock)) {
                 redis.holdNextPing.set(true);
                 var pending = workers.submit(() -> {
                     try (var connection = client.getConnection()) {

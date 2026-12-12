@@ -29,6 +29,11 @@ import org.springframework.vault.support.SslConfiguration;
 @EnableScheduling
 class ProductionConnections {
     @Bean
+    OpenBaoResources openBaoResources() {
+        return new OpenBaoResources();
+    }
+
+    @Bean
     OpenBaoSessions openBaoSessions(ResourceLoader resources,
             @Value("${spring.cloud.vault.host}") String host, @Value("${spring.cloud.vault.port}") int port,
             @Value("${spring.cloud.vault.scheme}") String scheme,
@@ -59,20 +64,16 @@ class ProductionConnections {
 
     @Bean
     RotatingDataSource dataSource(OpenBaoSessions sessions, Environment environment,
-            @Value("${spring.cloud.vault.database.role}") String role)
-            throws SQLException {
+            OpenBaoResources resources) throws SQLException {
         return new RotatingDataSource(sessions::login, vault -> {
-            var entry = vault.opsForVersionedKeyValue("kurumi-config").get("prod/postgres");
-            if (entry == null || !entry.hasData()) {
-                throw new IllegalStateException("Missing OpenBao KV entry kurumi-config/prod/postgres");
-            }
-            var url = OpenBaoSessions.required(entry.getRequiredData(), "DB_URL");
-            if (url.startsWith("jdbc:")) throw new IllegalStateException("OpenBao DB_URL must omit the jdbc: prefix");
+            var url = OpenBaoResources.url(vault, "prod/postgres", "DB_URL", environment.getProperty("DB_URL", ""));
+            if (url.isBlank()) throw new IllegalStateException("Set DB_URL in kurumi-config/prod/postgres or the environment");
+            if (url.startsWith("jdbc:")) throw new IllegalStateException("DB_URL must omit the jdbc: prefix");
             var config = new HikariConfig();
             Binder.get(environment).bind("spring.datasource.hikari", Bindable.ofInstance(config));
             config.setJdbcUrl("jdbc:" + url);
             return config;
-        }, role, sessions.clock());
+        }, vault -> resources.get(vault).postgresRole(), sessions.clock());
     }
 
     @Bean
@@ -84,9 +85,8 @@ class ProductionConnections {
     }
 
     @Bean
-    TokenKeys transitSigningKey(RotatingDataSource database,
-            @Value("${kurumi.token.transit-key:kurumi-jwt-mldsa}") String name) {
-        if (!name.matches("[A-Za-z0-9_-]+")) throw new IllegalArgumentException("Invalid Transit signing key name");
+    TokenKeys transitSigningKey(RotatingDataSource database, OpenBaoResources resources) {
+        var name = database.withVault(resources::get).transitKey();
         var publicKeys = new TransitPublicKeys(name, database, Clock.systemUTC());
         return new TokenKeys(() -> {
             int version = publicKeys.latestSigningVersion();
@@ -96,9 +96,12 @@ class ProductionConnections {
 
     @Bean
     RotatingRedisConnectionFactory redisConnectionFactory(OpenBaoSessions sessions, RedisConnections redis,
-            @Value("${kurumi.openbao.redis-role}") String role,
+            OpenBaoResources resources,
+            @Value("${REDIS_URL:}") String fallbackUrl,
             @Value("${kurumi.openbao.redis-wrap-token-file}") Path wrapper) {
         return new RotatingRedisConnectionFactory(() -> sessions.login(wrapper),
-                credentials -> redis.factory(credentials.getUser(), credentials.getPassword()), role, sessions.clock());
+                (vault, credentials) -> redis.withUrl(OpenBaoResources.url(vault, "prod/redis", "REDIS_URL", fallbackUrl))
+                        .factory(credentials.getUser(), credentials.getPassword()),
+                vault -> resources.get(vault).redisRole(), sessions.clock());
     }
 }

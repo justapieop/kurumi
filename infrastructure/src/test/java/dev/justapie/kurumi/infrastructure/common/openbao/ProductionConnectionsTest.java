@@ -74,14 +74,43 @@ class ProductionConnectionsTest {
     }
 
     @Test
+    void rejectsMissingIncompleteAndUnsafeResourceEntries() {
+        var vault = mock(VaultOperations.class);
+        var config = mock(VaultVersionedKeyValueOperations.class);
+        when(vault.opsForVersionedKeyValue("kurumi-config")).thenReturn(config);
+        var resources = new OpenBaoResources();
+        assertThrows(IllegalStateException.class, () -> resources.get(vault));
+        when(config.get("prod/resources")).thenReturn(Versioned.create(Map.of("POSTGRES_ROLE", "pg")));
+        assertTrue(assertThrows(IllegalStateException.class, () -> resources.get(vault)).getMessage().contains("REDIS_ROLE"));
+        when(config.get("prod/resources")).thenReturn(Versioned.create(Map.of(
+                "POSTGRES_ROLE", "pg", "REDIS_ROLE", "cache", "TRANSIT_KEY", "../other")));
+        assertTrue(assertThrows(IllegalStateException.class, () -> resources.get(vault)).getMessage().contains("TRANSIT_KEY"));
+    }
+
+    @Test
+    void onlyMissingKvUrlsUseLocalSettings() {
+        var vault = mock(VaultOperations.class);
+        var config = mock(VaultVersionedKeyValueOperations.class);
+        when(vault.opsForVersionedKeyValue("kurumi-config")).thenReturn(config);
+        var local = "postgresql://localhost/kurumi";
+        assertEquals(local, OpenBaoResources.url(vault, "prod/postgres", "DB_URL", local));
+        when(config.get("prod/redis")).thenReturn(Versioned.create(Map.of("other", "value")));
+        assertEquals("redis://local", OpenBaoResources.url(vault, "prod/redis", "REDIS_URL", "redis://local"));
+        when(config.get("prod/postgres")).thenReturn(Versioned.create(Map.of("DB_URL", " ")));
+        assertThrows(IllegalStateException.class, () -> OpenBaoResources.url(vault, "prod/postgres", "DB_URL", local));
+        when(config.get("prod/redis")).thenThrow(new IllegalStateException("denied"));
+        assertThrows(IllegalStateException.class, () -> OpenBaoResources.url(vault, "prod/redis", "REDIS_URL", "redis://local"));
+    }
+
+    @Test
     void productionClientsUseOpenBaoAndRefreshOnSchedule(@TempDir Path directory) throws Exception {
         var vault = mock(VaultOperations.class);
         var lease = new VaultResponse();
         lease.setLeaseDuration(600);
         lease.setData(Map.of("username", "leased_user", "password", "pw"));
-        when(vault.read("database/creds/kurumi-postgres")).thenReturn(lease);
+        when(vault.read("database/creds/custom-pg")).thenReturn(lease);
         var redisLease = new AtomicReference<>(RedisRotationTest.lease("kurumi-old", "old"));
-        when(vault.read("database/creds/kurumi-redis")).thenAnswer(call -> redisLease.get());
+        when(vault.read("database/creds/custom-cache")).thenAnswer(call -> redisLease.get());
         var time = new AtomicReference<>(Instant.now());
         var clock = mock(Clock.class);
         when(clock.instant()).thenAnswer(call -> time.get());
@@ -98,18 +127,23 @@ class ProductionConnectionsTest {
         var config = mock(VaultVersionedKeyValueOperations.class);
         when(vault.opsForVersionedKeyValue("kurumi-config")).thenReturn(config);
         when(config.get("prod/postgres")).thenReturn(Versioned.create(Map.of("DB_URL", endpointUrl)));
+        when(config.get("prod/resources")).thenReturn(Versioned.create(Map.of(
+                "POSTGRES_ROLE", "custom-pg", "REDIS_ROLE", "custom-cache", "TRANSIT_KEY", "custom-key")));
         try (var admin = DriverManager.getConnection(url, "sa", ""); var sql = admin.createStatement();
              var endpoint = new RedisRotationTest.RedisEndpoint()) {
+            when(config.get("prod/redis")).thenReturn(Versioned.create(Map.of(
+                    "REDIS_URL", "redis://127.0.0.1:" + endpoint.port())));
             sql.execute("create user leased_user password 'pw'");
             try (var context = new SpringApplicationBuilder(ProductionConnections.class, RedisConfiguration.class,
                     TokenSigning.class, SessionsFixture.class)
                     .web(WebApplicationType.NONE)
-                    .properties("SPRING_DATA_REDIS_HOST=127.0.0.1", "SPRING_DATA_REDIS_PORT=" + endpoint.port())
+                    .properties("SPRING_DATA_REDIS_HOST=unused.invalid", "SPRING_DATA_REDIS_PORT=1")
                     .initializers(ctx -> {
                         ctx.getBeanFactory().registerSingleton("testVault", vault);
                         ctx.getBeanFactory().registerSingleton("testClock", clock);
                     })
                     .run("--spring.profiles.active=prod", "--DB_URL=postgresql://unused.invalid/kurumi",
+                            "--REDIS_URL=redis://127.0.0.1:1",
                             "--OPENBAO_CA_RESOURCE=" + caFile.toUri(), "--OPENBAO_ROLE_ID=role",
                             "--DB_USERNAME=ignored", "--DB_PASSWORD=ignored", "--REDIS_USERNAME=ignored",
                             "--REDIS_PASSWORD=ignored",
@@ -130,6 +164,8 @@ class ProductionConnectionsTest {
                 assertEquals(1, service.load("item"));
                 service.evict("item");
                 assertEquals(2, service.load("item"));
+                verify(config, times(1)).get("prod/resources");
+                verify(config, times(2)).get("prod/redis");
             }
         }
     }
@@ -145,8 +181,8 @@ class ProductionConnectionsTest {
                         factory.getKeySpec(second.getPublic(), EncodedKeySpec.class).getEncoded())));
         var meta = new VaultResponse();
         meta.setData(Map.of("type", "mldsa-65", "latest_version", 1, "keys", Map.of("1", versions.get("1"))));
-        when(vault.read("transit/keys/kurumi-jwt-mldsa")).thenReturn(meta);
-        when(vault.write(eq("transit/sign/kurumi-jwt-mldsa"), anyMap())).thenAnswer(call -> {
+        when(vault.read("transit/keys/custom-key")).thenReturn(meta);
+        when(vault.write(eq("transit/sign/custom-key"), anyMap())).thenAnswer(call -> {
             Map<String, Object> request = call.getArgument(1);
             int version = (int) request.get("key_version");
             assertTrue(version == 1 || version == 2);
@@ -163,9 +199,9 @@ class ProductionConnectionsTest {
         assertEquals(data, decoder.decode(jwt.serialize()).getClaimAsString("data"));
         meta.setData(Map.of("type", "mldsa-65", "latest_version", 2, "keys", versions));
         var issued = await().atMost(Duration.ofSeconds(10)).until(() -> SignedJWT.parse(signer.sign(data)),
-                token -> token.getHeader().getKeyID().equals("kurumi-jwt-mldsa:v2"));
+                token -> token.getHeader().getKeyID().equals("custom-key:v2"));
         assertEquals(data, decoder.decode(issued.serialize()).getClaimAsString("data"));
-        var rotatedHeader = new com.nimbusds.jose.JWSHeader.Builder(jwt.getHeader()).keyID("kurumi-jwt-mldsa:v2").build();
+        var rotatedHeader = new com.nimbusds.jose.JWSHeader.Builder(jwt.getHeader()).keyID("custom-key:v2").build();
         String input = rotatedHeader.toBase64URL() + "." + jwt.getPayload().toBase64URL();
         assertThrows(JwtException.class, () -> decoder.decode(input + "." + jwt.getSignature()));
         var signature = Signature.getInstance("ML-DSA-65");
@@ -174,14 +210,14 @@ class ProductionConnectionsTest {
         String rotated = input + "." + Base64URL.encode(signature.sign());
         assertEquals(data, decoder.decode(rotated).getClaimAsString("data"));
         assertEquals(data, decoder.decode(jwt.serialize()).getClaimAsString("data"));
-        assertEquals("kurumi-jwt-mldsa:v1", jwt.getHeader().getKeyID());
+        assertEquals("custom-key:v1", jwt.getHeader().getKeyID());
         var claims = jwt.getJWTClaimsSet();
         assertEquals(data, claims.getStringClaim("data"));
         assertEquals("kurumi", claims.getIssuer());
         assertEquals(Duration.ofMinutes(5), Duration.between(claims.getIssueTime().toInstant(), claims.getExpirationTime().toInstant()));
         var wrongVersion = new VaultResponse();
         wrongVersion.setData(Map.of("signature", "vault:v1:AAAA"));
-        doReturn(wrongVersion).when(vault).write(eq("transit/sign/kurumi-jwt-mldsa"), anyMap());
+        doReturn(wrongVersion).when(vault).write(eq("transit/sign/custom-key"), anyMap());
         assertThrows(IllegalStateException.class, () -> signer.sign(data));
     }
 }

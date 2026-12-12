@@ -53,7 +53,7 @@ public final class DotEnv implements EnvironmentPostProcessor, Ordered {
                 case "OPENBAO_HOST", "OPENBAO_CA_RESOURCE", "OPENBAO_ROLE_ID",
                         "OPENBAO_SECRET_ID_FILE",
                         "OPENBAO_WRAP_TOKEN_FILE", "OPENBAO_REDIS_WRAP_TOKEN_FILE",
-                        "OPENBAO_DATABASE_ROLE", "OPENBAO_REDIS_ROLE", "SPRING_DATA_REDIS_HOST" -> !value.isBlank();
+                        "SPRING_DATA_REDIS_HOST" -> !value.isBlank();
                 case "OPENBAO_PORT", "SPRING_DATA_REDIS_PORT" -> value.matches("[0-9]{1,5}") && Integer.parseInt(value) > 0
                         && Integer.parseInt(value) <= 65535;
                 case "PORT" -> value.matches("[0-9]{1,5}") && Integer.parseInt(value) <= 65535;
