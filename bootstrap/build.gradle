@@ -10,6 +10,7 @@ dependencies {
 
     testImplementation project(':application')
     testImplementation project(':domain')
+    testImplementation 'com.tngtech.archunit:archunit:1.4.1'
     testImplementation 'jakarta.persistence:jakarta.persistence-api'
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
     testImplementation 'org.springframework.security:spring-security-oauth2-jose'
