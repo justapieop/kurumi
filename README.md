@@ -13,10 +13,43 @@ SecretID. Keep the matching `OPENBAO_ROLE_ID`. For example, on Windows use
 OPENBAO_SECRET_ID_FILE=C:/Users/your-user/.kurumi/secret-id
 ```
 
-Have your OpenBao operator provision the raw SecretID for the existing AppRole
-through a trusted secret delivery channel. Keep the file outside the repository,
-readable only by the service and its provisioner. Use HTTPS except for loopback
-development. The SecretID together with the RoleID grants application access.
+### Provision the SecretID
+
+Use [scripts/new-secret-id.py](scripts/new-secret-id.py) with Python 3.9+ on Windows
+or GNU/Linux. It reads the repository root `.env` and resolves relative paths
+from that directory. It uses the Python standard library and, on Windows,
+the built-in `whoami` and `icacls` utilities. Use HTTPS except for loopback
+development. For a private CA, set `OPENBAO_CA_RESOURCE` to a PEM path or file URI.
+
+```powershell
+python scripts/new-secret-id.py --dry-run
+python scripts/new-secret-id.py
+```
+
+On GNU/Linux use `python3`. The script prompts for an operator token without
+echoing it. By default it lists `auth/approle/role` and matches readable role IDs
+against `OPENBAO_ROLE_ID` in `.env`. It requires exactly one readable match.
+Use `--list-roles` to list names only. If the operator lacks list access, pass
+`--role kurumi-prod` with the actual name to skip listing and still verify the ID.
+
+The operator needs read access to the matching role and its `role-id` endpoint
+and update access to its `secret-id` endpoint with an unwrapped response.
+Automatic discovery also needs list access on `auth/approle/role`. Keep these
+permissions separate from Kurumi's runtime policy. The script checks the role
+allows multiple uses before issuance.
+
+For an AppRole limited to one or two uses, an operator can run
+`python scripts/new-secret-id.py --set-secret-id-uses 100` once. This example
+sets the role-wide limit to 100 logins per new SecretID, verifies the change,
+then issues the file. It needs operator `update` access on
+`auth/approle/role/<role>/secret-id-num-uses`. The existing TTL still applies.
+The role change persists even if issuance fails. Omit the flag on later runs.
+
+Run as the account that starts Kurumi. Keep the file outside version control.
+The script restricts access to the current account and refuses to overwrite
+an existing file unless given `--force`. Replacing the file does not revoke
+the previous SecretID. For automation, `--token-stdin` reads a token from a
+trusted pipe. Keep operator tokens out of the project's `.env`.
 
 Kurumi reads the file at every login, including two logins at startup, pool
 replacements and retries. A one-use SecretID will fail. Size the AppRole's
