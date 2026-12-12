@@ -45,12 +45,14 @@ class DotEnvTest {
                 OPENBAO_SECRET_ID_FILE=/run/secrets/secret-id
                 OPENBAO_WRAP_TOKEN_FILE=/run/secrets/postgres
                 OPENBAO_REDIS_WRAP_TOKEN_FILE=/run/secrets/redis
+                OPENBAO_FLYWAY_WRAP_TOKEN_FILE=/run/secrets/flyway
                 """);
         var settings = DotEnv.read(file);
         assertEquals("http", settings.getProperty("OPENBAO_SCHEME"));
         assertEquals("127.0.0.1", settings.getProperty("OPENBAO_HOST"));
         assertEquals("8200", settings.getProperty("OPENBAO_PORT"));
         assertEquals("/run/secrets/redis", settings.getProperty("OPENBAO_REDIS_WRAP_TOKEN_FILE"));
+        assertEquals("/run/secrets/flyway", settings.getProperty("OPENBAO_FLYWAY_WRAP_TOKEN_FILE"));
     }
 
     @Test
