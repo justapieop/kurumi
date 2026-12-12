@@ -2,6 +2,8 @@ spring:
   datasource:
     generate-unique-name: true
   jpa:
+    properties:
+      hibernate.auto_quote_keyword: true
     hibernate:
       ddl-auto: create-drop
 

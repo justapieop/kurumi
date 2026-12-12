@@ -2,30 +2,44 @@ package dev.justapie.kurumi.domain.role;
 
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
-import lombok.Builder;
-import lombok.Data;
+import lombok.Value;
 import lombok.experimental.Accessors;
 
 import java.time.LocalDateTime;
 import java.util.*;
 
-@Builder
+@Value
+@Accessors(fluent = true)
 @AllArgsConstructor(access = AccessLevel.PRIVATE)
-@Data
-@Accessors(fluent = true, makeFinal = true)
 public class Role {
-    private final RoleId id;
+    RoleId id;
+    String name;
+    LocalDateTime createdAt;
+    boolean active;
+    BitSet permission;
 
-    private final String name;
+    public static Role create(RoleId id, String name, BitSet permission, boolean active)
+            throws InvalidRoleParameter {
+        return restore(id, name, LocalDateTime.now(), active, permission);
+    }
 
-    @Builder.Default
-    private final LocalDateTime createdAt = LocalDateTime.now();
+    public static Role restore(RoleId id, String name, LocalDateTime createdAt, boolean active,
+                               BitSet permission) throws InvalidRoleParameter {
+        if (id == null || id.value() == null || id.value().isBlank()) {
+            throw new InvalidRoleParameter("Role id must not be blank");
+        }
+        if (name == null || name.isBlank()) {
+            throw new InvalidRoleParameter("Role name must not be blank");
+        }
+        if (createdAt == null || permission == null) {
+            throw new InvalidRoleParameter("Creation time and permissions are required");
+        }
+        return new Role(id, name, createdAt, active, (BitSet) permission.clone());
+    }
 
-    @Builder.Default
-    private final boolean active = true;
-
-    @Builder.Default
-    private final BitSet permission = new BitSet();
+    public BitSet permission() {
+        return (BitSet) permission.clone();
+    }
 
     public boolean hasPermission(Permission permission) {
         if (!this.active) {
@@ -57,21 +71,5 @@ public class Role {
         }
 
         return true;
-    }
-
-    public static class RoleBuilder {
-        public Role build() throws InvalidRoleParameter {
-            Role role = new Role(this.id, this.name, this.createdAt$value, this.active$value, this.permission$value);
-
-            if (role.id.value().isBlank()) {
-                throw new InvalidRoleParameter("Role id must not be blank");
-            }
-
-            if (role.name.isBlank()) {
-                throw new InvalidRoleParameter("Role name must not be blank");
-            }
-
-            return role;
-        }
     }
 }

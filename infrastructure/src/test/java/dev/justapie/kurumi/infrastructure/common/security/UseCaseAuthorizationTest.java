@@ -114,8 +114,7 @@ public class UseCaseAuthorizationTest {
 
         var permissions = new BitSet();
         permissions.set(Permission.Super.ordinal());
-        var role = Role.builder().id(new RoleId("admin")).name("Admin")
-                .active(true).permission(permissions).build();
+        var role = Role.create(new RoleId("admin"), "Admin", permissions, true);
 
         assertEquals("created", authorization.executeAsAuthenticated(Optional.of(role), outer::execute));
         assertEquals(AUTHENTICATION_REQUIRED,
@@ -188,7 +187,6 @@ public class UseCaseAuthorizationTest {
         for (Permission permission : permissions) {
             bits.set(permission.ordinal());
         }
-        return Role.builder().id(new RoleId("role")).name("Test role")
-                .active(active).permission(bits).build();
+        return Role.create(new RoleId("role"), "Test role", bits, active);
     }
 }

@@ -1,43 +1,39 @@
 package dev.justapie.kurumi.domain.user;
 
-import lombok.*;
+import lombok.AccessLevel;
+import lombok.AllArgsConstructor;
+import lombok.Value;
 import lombok.experimental.Accessors;
 
 import java.time.LocalDateTime;
 
-@Builder
+@Value
+@Accessors(fluent = true)
 @AllArgsConstructor(access = AccessLevel.PRIVATE)
-@Data
-@Accessors(fluent = true, makeFinal = true)
-public final class User {
-    private final UserId id;
+public class User {
+    UserId id;
+    LocalDateTime createdAt;
+    UserState state;
 
-    @Builder.Default
-    private final LocalDateTime createdAt = LocalDateTime.now();
-
-    @Builder.Default
-    private final boolean suspended = false;
-
-    @Builder.Default
-    private final UserState state = UserState.UNVERIFIED;
-
-    public User setState(UserState newState) throws InvalidUserParameter {
-        return User.builder().id(this.id)
-                .createdAt(this.createdAt)
-                .suspended(this.suspended)
-                .state(newState)
-                .build();
+    public static User create(UserId id) throws InvalidUserParameter {
+        return restore(id, LocalDateTime.now(), UserState.UNVERIFIED);
     }
 
-    public static class UserBuilder {
-        public User build() throws InvalidUserParameter {
-            User user = new User(this.id, this.createdAt$value, this.suspended$value, this.state$value);
-
-            if (user.id.value().isBlank()) {
-                throw new InvalidUserParameter("User id must not be blank");
-            }
-
-            return user;
+    public static User restore(UserId id, LocalDateTime createdAt, UserState state) throws InvalidUserParameter {
+        if (id == null || id.value() == null || id.value().isBlank()) {
+            throw new InvalidUserParameter("User id must not be blank");
         }
+        if (createdAt == null || state == null) {
+            throw new InvalidUserParameter("Creation time and state are required");
+        }
+        return new User(id, createdAt, state);
+    }
+
+    public boolean suspended() {
+        return state == UserState.SUSPENDED;
+    }
+
+    public User setState(UserState newState) throws InvalidUserParameter {
+        return restore(id, createdAt, newState);
     }
 }

@@ -3,9 +3,9 @@ package dev.justapie.kurumi.application.role.services;
 import dev.justapie.kurumi.application.role.ports.out.RoleIdGenerator;
 import dev.justapie.kurumi.application.role.ports.out.RoleRepository;
 import dev.justapie.kurumi.application.role.ports.in.CreateRoleUseCase;
+import dev.justapie.kurumi.domain.role.InvalidRoleParameter;
 import dev.justapie.kurumi.domain.role.Role;
 import lombok.AllArgsConstructor;
-import lombok.SneakyThrows;
 
 import java.util.BitSet;
 
@@ -15,15 +15,9 @@ public class CreateRoleService implements CreateRoleUseCase {
     private final RoleRepository roleRepository;
 
     @Override
-    @SneakyThrows
-    public Role createNewRole(String name, BitSet permission, boolean active) {
-        Role role = Role.builder()
-                .id(this.roleIdGenerator.generate())
-                .name(name)
-                .active(active)
-                .permission(permission)
-                .build();
-        this.roleRepository.save(role);
+    public Role createNewRole(String name, BitSet permission, boolean active) throws InvalidRoleParameter {
+        Role role = Role.create(roleIdGenerator.generate(), name, permission, active);
+        roleRepository.save(role);
         return role;
     }
 }

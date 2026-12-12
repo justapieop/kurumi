@@ -10,6 +10,7 @@ dependencies {
 
     testImplementation project(':application')
     testImplementation project(':domain')
+    testImplementation 'jakarta.persistence:jakarta.persistence-api'
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
     testImplementation 'org.springframework.security:spring-security-oauth2-jose'
     testRuntimeOnly 'com.h2database:h2'

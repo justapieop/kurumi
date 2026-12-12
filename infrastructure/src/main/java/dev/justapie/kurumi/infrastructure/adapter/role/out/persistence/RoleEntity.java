@@ -1,5 +1,6 @@
 package dev.justapie.kurumi.infrastructure.adapter.role.out.persistence;
 
+import dev.justapie.kurumi.domain.role.InvalidRoleParameter;
 import dev.justapie.kurumi.domain.role.Role;
 import dev.justapie.kurumi.domain.role.RoleId;
 import jakarta.persistence.*;
@@ -29,22 +30,8 @@ public class RoleEntity {
     @Column
     private BitSet permission;
 
-    @PrePersist
-    private void onCreate() {
-        this.createdAt = LocalDateTime.now();
-        this.active = true;
-        this.permission = new BitSet();
-    }
-
-    @SneakyThrows
-    public Role toDomain() {
-        return Role.builder()
-                .id(this.id)
-                .name(this.name)
-                .createdAt(this.createdAt)
-                .active(this.active)
-                .permission(this.permission)
-                .build();
+    public Role toDomain() throws InvalidRoleParameter {
+        return Role.restore(id, name, createdAt, active, permission);
     }
 
     public static RoleEntity fromDomain(Role role) {
