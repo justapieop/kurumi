@@ -4,37 +4,128 @@
 
 The `prod` profile connects to OpenBao over HTTPS. Set `OPENBAO_HOST`, `OPENBAO_PORT`,
 `OPENBAO_CA_RESOURCE` (a Spring resource containing the PEM CA), and `OPENBAO_ROLE_ID`.
-Supply separately wrapped AppRole SecretIDs in
+### Unattended restarts
+
+Set `OPENBAO_SECRET_ID_FILE` to a private file containing a reusable AppRole
+SecretID. Keep the matching `OPENBAO_ROLE_ID`. For example, on Windows use
+
+```dotenv
+OPENBAO_SECRET_ID_FILE=C:/Users/your-user/.kurumi/secret-id
+```
+
+Have your OpenBao operator provision the raw SecretID for the existing AppRole
+through a trusted secret delivery channel. Keep the file outside the repository,
+readable only by the service and its provisioner. Use HTTPS except for loopback
+development. The SecretID together with the RoleID grants application access.
+
+Kurumi reads the file at every login, including two logins at startup, pool
+replacements and retries. A one-use SecretID will fail. Size the AppRole's
+[SecretID usage and lifetime limits](https://openbao.org/docs/auth/approle/)
+accordingly. Have your secret manager atomically replace the file before either
+limit is reached. Session renewal does not extend the SecretID lifetime.
+No session token is persisted. A restart authenticates again with the file.
+While this setting is present, the wrapping-token files are ignored.
+
+### Wrapped SecretIDs
+
+If `OPENBAO_SECRET_ID_FILE` is unset, supply separately wrapped AppRole SecretIDs in
 `OPENBAO_WRAP_TOKEN_FILE` for PostgreSQL (default `/run/secrets/openbao/wrap-token`)
 and `OPENBAO_REDIS_WRAP_TOKEN_FILE` for Redis (defaults to the PostgreSQL path with
 `.redis` appended). Each instance needs a separate single-use wrapping token for each
 backend. Arrange for the deployment to atomically replace each file with a fresh,
 valid token for each login, including retries.
 
-Set `DB_URL=postgresql://localhost:5432/kurumi` in `.env` for dev and test. For prod,
-put the credential-free URL in the `kurumi-config` KV v2 mount and grant the AppRole
-`read` on `kurumi-config/data/prod/postgres`. Use the address reachable from Kurumi.
+### Session renewal
+
+Configure renewable service tokens with permission to update `auth/token/renew-self`
+and `auth/token/revoke-self`. Each active pool renews its own token halfway through
+the TTL and schedules the next renewal from the returned lifetime. Transient
+errors are retried on the refresh interval. Once three quarters of the TTL have
+elapsed, a failed renewal triggers a replacement login. Nonrenewable tokens
+trigger replacement at half-life. A renewal that cannot extend the expiration
+also triggers replacement. Keep the polling interval well below a quarter of
+the shortest TTL. See [OpenBao token lifetimes](https://openbao.org/docs/concepts/tokens/).
+
+### Resource names in OpenBao KV
+
+Use one AppRole for both pools and Transit. In the existing `kurumi-config` KV v2
+mount, create `prod/resources` with the names of your two database roles and
+Transit key. Use an operator identity for this step. The example uses the previous
+defaults. `-cas=0` prevents overwriting an existing entry.
 
 ```powershell
-bao kv put -mount=kurumi-config prod/postgres DB_URL='postgresql://db:5432/kurumi'
+bao kv put -mount=kurumi-config -cas=0 prod/resources POSTGRES_ROLE=kurumi-postgres REDIS_ROLE=kurumi-redis TRANSIT_KEY=kurumi-jwt-mldsa
 ```
 
-Kurumi reads that URL when preparing each PostgreSQL pool and retrieves credentials from `database/creds/kurumi-postgres`
-(role override `OPENBAO_DATABASE_ROLE`). Each pool has its own OpenBao service token.
-Kurumi starts replacing the pool halfway through the shorter of the token and database
-lease lifetimes. It verifies the replacement before routing new borrows to it. The old
+If the entry already exists, inspect it with `bao kv get -mount=kurumi-config prod/resources`
+and update the three fields as needed. Use bare names containing only letters,
+digits, underscores or hyphens. Add this rule to the existing AppRole policy
+if it does not already cover the path. Preserve the permissions listed below.
+
+```hcl
+path "kurumi-config/data/prod/resources" {
+  capabilities = ["read"]
+}
+```
+
+Kurumi reads the three fields together once at startup through the first pool's
+session. Missing or invalid fields stop startup. Restart Kurumi after changing
+the names. Redis and PostgreSQL still have independent sessions. The Transit
+key's versions continue to refresh automatically. Changing the key name can
+invalidate outstanding JWTs signed with the previous key.
+
+Remove old resource selectors from `.env` and local resource maps from Spring
+configuration. Keep `OPENBAO_ROLE_ID` and your SecretID delivery settings.
+The AppRole needs access to the actual names selected above. No additional
+AppRole or token is needed for the KV read.
+
+### Database configuration
+
+Set either or both credential-free URLs in the root `.env` or process environment.
+Dev and test use local settings directly.
+
+```dotenv
+DB_URL=postgresql://localhost:5432/kurumi
+REDIS_URL=redis://localhost:6379/0
+```
+
+In prod, Kurumi checks the following KV v2 paths whenever it prepares each pool.
+Grant the AppRole `read` on **both** paths, even when local fallback is intended.
+
+| KV policy path | Preferred field | Fallback |
+| --- | --- | --- |
+| `kurumi-config/data/prod/postgres` | `DB_URL` | Local `DB_URL` (required if missing in KV) |
+| `kurumi-config/data/prod/redis` | `REDIS_URL` | Local `REDIS_URL`, then Redis host and port |
+
+Only a missing KV entry or field selects the fallback. A denied read, network
+failure or invalid value fails pool preparation. During rotation the existing
+pool stays in service while Kurumi retries. Production credentials still come
+from OpenBao, and `prod/resources` remains required. Use addresses reachable
+from Kurumi. To create missing entries without overwriting existing ones, run
+
+```powershell
+bao kv put -mount=kurumi-config -cas=0 prod/postgres DB_URL='postgresql://db:5432/kurumi'
+bao kv put -mount=kurumi-config -cas=0 prod/redis REDIS_URL='redis://cache:6379/0'
+```
+
+Kurumi reads that URL when preparing each PostgreSQL pool and retrieves credentials from
+`database/creds/kurumi-postgres`. Each pool has its own OpenBao service token.
+Kurumi starts replacing the pool halfway through the database
+lease lifetime. It verifies the replacement before routing new borrows to it. The old
 pool closes and its token is revoked after pending borrows and checked-out connections
 finish. Allow database capacity for overlapping pools. Size both TTLs so the remaining
 overlap covers the longest transaction, the polling interval, and retries. A forced
 revocation or a hard expiry can still interrupt work.
 
-Redis uses standalone Jedis. Set `SPRING_DATA_REDIS_HOST` and `SPRING_DATA_REDIS_PORT`
-in `.env` or the process environment for any profile. Other Redis client settings use
+Redis uses standalone Jedis. A URL selects plain TCP (`redis://`) or TLS (`rediss://`),
+defaults to port 6379 and optionally selects a database with a path such as `/2`.
+Without a URL, set `SPRING_DATA_REDIS_HOST` and `SPRING_DATA_REDIS_PORT`
+(default `localhost:6379`). Other Redis client settings use
 the `spring.data.redis` prefix. Configure an OpenBao dynamic database
 role at `database/roles/kurumi-redis` and grant the AppRole `read` on
-`database/creds/kurumi-redis` (role override `OPENBAO_REDIS_ROLE`). Each Jedis pool uses
+`database/creds/kurumi-redis`. Each Jedis pool uses
 its own Redis lease and OpenBao service token. Kurumi starts replacing the pool halfway
-through the shorter lifetime, validates the replacement with an authenticated PING,
+through the Redis lease lifetime, validates the replacement with an authenticated PING,
 and sends new borrows to the replacement. It closes the old pool and revokes its token
 after checked-out connections return. Size both TTLs to cover the longest Redis operation,
 the polling interval, and retries before expiry. The default refresh interval for both
@@ -54,7 +145,7 @@ with a string `data` claim, issuer `kurumi`, and a five-minute lifetime by defau
 Inject Spring Security's blocking `JwtDecoder` and call `decode(compactToken)` for
 verified claims. Dev and test share one process-local key pair between signer and verifier.
 
-For production, provision the default key using `bao write transit/keys/kurumi-jwt-mldsa type=mldsa-65`.
+For production, provision the signing key using `bao write transit/keys/kurumi-jwt-mldsa type=mldsa-65`.
 To enable automatic rotation on an existing key, run the following as an OpenBao operator.
 This example rotates every 30 days.
 
@@ -70,7 +161,7 @@ path "transit/sign/kurumi-jwt-mldsa" { capabilities = ["update"] }
 path "transit/keys/kurumi-jwt-mldsa" { capabilities = ["read"] }
 ```
 
-`kurumi.token.transit-key` selects the key name. Kurumi follows OpenBao's
+Kurumi uses the selected Transit key and follows OpenBao's
 `latest_version` using a five-second metadata cache. Each signature request and its
 JWT header use the same version even when rotation occurs during issuance.
 Verifiers match the complete `kid`, such as
