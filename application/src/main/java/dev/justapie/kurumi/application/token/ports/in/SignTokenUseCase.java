@@ -1,4 +1,4 @@
-package dev.justapie.kurumi.application.token.ports.out;
+package dev.justapie.kurumi.application.token.ports.in;
 
 import dev.justapie.kurumi.application.annotations.RequirePermission;
 import dev.justapie.kurumi.domain.role.Permission;

@@ -1,4 +1,4 @@
-package dev.justapie.kurumi.application.role.ports.out;
+package dev.justapie.kurumi.application.role.ports.in;
 
 import dev.justapie.kurumi.application.annotations.RequirePermission;
 import dev.justapie.kurumi.domain.role.InvalidRoleParameter;

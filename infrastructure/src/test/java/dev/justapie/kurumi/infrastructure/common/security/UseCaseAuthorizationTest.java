@@ -167,7 +167,7 @@ public class UseCaseAuthorizationTest {
                 return bean.getMetadata().isIndependent() && bean.getMetadata().isInterface();
             }
         };
-        scanner.addIncludeFilter(new RegexPatternTypeFilter(Pattern.compile(".*\\.ports\\.out\\..+")));
+        scanner.addIncludeFilter(new RegexPatternTypeFilter(Pattern.compile(".*\\.ports\\.in\\..+")));
         var ports = scanner.findCandidateComponents("dev.justapie.kurumi.application");
         assertFalse(ports.isEmpty(), "No application use-case interfaces were discovered");
 

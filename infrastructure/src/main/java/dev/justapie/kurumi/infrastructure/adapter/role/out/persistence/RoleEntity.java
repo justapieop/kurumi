@@ -1,4 +1,4 @@
-package dev.justapie.kurumi.infrastructure.adapter.role.in.persitence;
+package dev.justapie.kurumi.infrastructure.adapter.role.out.persistence;
 
 import dev.justapie.kurumi.domain.role.Role;
 import dev.justapie.kurumi.domain.role.RoleId;

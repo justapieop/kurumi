@@ -1,7 +1,7 @@
 package dev.justapie.kurumi.application.token.services;
 
-import dev.justapie.kurumi.application.token.ports.in.TokenSigner;
-import dev.justapie.kurumi.application.token.ports.out.SignTokenUseCase;
+import dev.justapie.kurumi.application.token.ports.out.TokenSigner;
+import dev.justapie.kurumi.application.token.ports.in.SignTokenUseCase;
 import lombok.AllArgsConstructor;
 
 @AllArgsConstructor

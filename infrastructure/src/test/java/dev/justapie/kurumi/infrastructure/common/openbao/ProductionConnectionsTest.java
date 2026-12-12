@@ -8,7 +8,7 @@ import java.security.spec.EncodedKeySpec;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtException;
 import com.nimbusds.jwt.SignedJWT;
-import dev.justapie.kurumi.application.token.ports.in.TokenSigner;
+import dev.justapie.kurumi.application.token.ports.out.TokenSigner;
 import dev.justapie.kurumi.infrastructure.common.config.RedisConfiguration;
 import dev.justapie.kurumi.infrastructure.common.security.TokenSigning;
 import java.security.Signature;

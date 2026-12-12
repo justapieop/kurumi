@@ -13,7 +13,7 @@ import java.util.function.Supplier;
 import com.nimbusds.jose.util.Base64URL;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
-import dev.justapie.kurumi.application.token.ports.in.TokenSigner;
+import dev.justapie.kurumi.application.token.ports.out.TokenSigner;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;

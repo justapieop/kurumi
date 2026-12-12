@@ -1,7 +1,7 @@
 package dev.justapie.kurumi.bootstrap;
 
-import dev.justapie.kurumi.application.role.ports.out.CreateRoleUseCase;
-import dev.justapie.kurumi.application.token.ports.out.SignTokenUseCase;
+import dev.justapie.kurumi.application.role.ports.in.CreateRoleUseCase;
+import dev.justapie.kurumi.application.token.ports.in.SignTokenUseCase;
 import dev.justapie.kurumi.domain.role.Permission;
 import dev.justapie.kurumi.domain.role.Role;
 import dev.justapie.kurumi.domain.role.RoleId;

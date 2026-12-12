@@ -1,6 +1,6 @@
-package dev.justapie.kurumi.infrastructure.adapter.user.in.cuid2.persistence;
+package dev.justapie.kurumi.infrastructure.adapter.user.out.persistence;
 
-import dev.justapie.kurumi.application.user.ports.in.UserRepository;
+import dev.justapie.kurumi.application.user.ports.out.UserRepository;
 import dev.justapie.kurumi.domain.user.User;
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;

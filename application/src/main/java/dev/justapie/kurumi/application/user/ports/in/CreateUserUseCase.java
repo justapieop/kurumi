@@ -1,4 +1,4 @@
-package dev.justapie.kurumi.application.user.ports.out;
+package dev.justapie.kurumi.application.user.ports.in;
 
 import dev.justapie.kurumi.application.annotations.AllowAnonymous;
 import dev.justapie.kurumi.domain.user.InvalidUserParameter;

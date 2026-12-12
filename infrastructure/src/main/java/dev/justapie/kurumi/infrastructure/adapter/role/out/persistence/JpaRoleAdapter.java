@@ -1,6 +1,6 @@
-package dev.justapie.kurumi.infrastructure.adapter.role.in.persitence;
+package dev.justapie.kurumi.infrastructure.adapter.role.out.persistence;
 
-import dev.justapie.kurumi.application.role.ports.in.RoleRepository;
+import dev.justapie.kurumi.application.role.ports.out.RoleRepository;
 import dev.justapie.kurumi.domain.role.Role;
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;

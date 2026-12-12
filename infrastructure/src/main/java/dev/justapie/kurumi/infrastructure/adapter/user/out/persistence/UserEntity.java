@@ -1,4 +1,4 @@
-package dev.justapie.kurumi.infrastructure.adapter.user.in.cuid2.persistence;
+package dev.justapie.kurumi.infrastructure.adapter.user.out.persistence;
 
 import dev.justapie.kurumi.domain.user.User;
 import dev.justapie.kurumi.domain.user.UserId;
