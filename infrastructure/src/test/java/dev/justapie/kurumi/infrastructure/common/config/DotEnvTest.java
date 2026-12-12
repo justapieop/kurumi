@@ -18,7 +18,7 @@ public class DotEnvTest {
             "REDIS_HOST=localhost", "REDIS_PORT=6379", "SPRING_DATA_REDIS_PORT=65536",
             "OPENBAO_SCHEME=ftp", "OPENBAO_PORT=0", "OPENBAO_PORT=65536", "OPENBAO_TOKEN=secret",
             "REDIS_URL=redis://user:password@local", "REDIS_URL=http://cache", "REDIS_URL=redis://cache:65536",
-            "REDIS_URL=redis://cache/-1", "REDIS_URL=redis://cache/0?password=example"})
+            "REDIS_URL=redis://cache/-1", "REDIS_URL=redis://cache/0?password=example", "OPENBAO_ROLE_NAME=kurumi-prod"})
     public void rejectsUnsupportedSettings(String input) throws Exception {
         Path file = Files.writeString(directory.resolve(".env"), input);
         assertThrows(IllegalArgumentException.class, () -> DotEnv.read(file));

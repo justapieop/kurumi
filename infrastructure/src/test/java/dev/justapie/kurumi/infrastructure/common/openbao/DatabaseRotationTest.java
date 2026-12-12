@@ -17,8 +17,10 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.io.DefaultResourceLoader;
@@ -55,6 +57,29 @@ public class DatabaseRotationTest {
     }
 
     @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", "../other", "role/secret-id", "role%2Fother"})
+    public void skipsRotationWithoutSafeLoginRole(String roleName, @TempDir Path directory) throws Exception {
+        var secret = Files.writeString(directory.resolve("secret-id"), "original");
+        var sessions = mock(OpenBaoSessions.class);
+        when(sessions.secretFile()).thenReturn(secret);
+        when(sessions.clock()).thenReturn(Clock.systemUTC());
+        var session = mock(OpenBaoSessions.Session.class);
+        when(session.roleName()).thenReturn(roleName);
+        var source = mock(RotatingDataSource.class);
+        when(source.withSession(any())).thenAnswer(call -> {
+            Function<OpenBaoSessions.Session, ?> operation = call.getArgument(0);
+            return operation.apply(session);
+        });
+
+        new SecretIdRotation(source, sessions).refresh();
+
+        verify(session).roleName();
+        verify(session, never()).vault();
+        assertEquals("original", Files.readString(secret));
+    }
+
+    @ParameterizedTest
     @ValueSource(booleans = {true, false})
     public void keepsTransactionAndItsSessionUntilReturn(boolean reusable, @TempDir Path directory) throws Exception {
         var wrapper = directory.resolve("wrap-token");
@@ -66,6 +91,9 @@ public class DatabaseRotationTest {
         var clock = mock(Clock.class);
         when(clock.instant()).thenAnswer(invocation -> now.get());
         var loginCount = new AtomicInteger();
+        var issued = new AtomicInteger();
+        var roleTtl = new AtomicInteger();
+        var expectedSecret = new AtomicReference<>(reusable ? "bootstrap-value" : "secret");
         List<String> revoked = Collections.synchronizedList(new ArrayList<>());
         var bao = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         bao.createContext("/v1/kurumi-config/data/prod/postgres", exchange -> {
@@ -80,9 +108,19 @@ public class DatabaseRotationTest {
             String json = switch (exchange.getRequestURI().getPath()) {
                 case "/v1/sys/wrapping/unwrap" -> ("wrap-" + (loginCount.get() + 1)).equals(token)
                         ? "{\"data\":{\"secret_id\":\"secret\"}}" : null;
-                case "/v1/auth/approle/login" -> input.contains("role-id") && input.contains(reusable ? "bootstrap-value" : "secret")
+                case "/v1/auth/approle/role/fixture-role" ->
+                        "{\"data\":{\"secret_id_ttl\":" + roleTtl.get() + ",\"secret_id_num_uses\":100}}";
+                case "/v1/auth/approle/role/fixture-role/secret-id" -> {
+                    if (!"session-1".equals(token) || !"POST".equals(exchange.getRequestMethod())) yield null;
+                    int attempt = issued.incrementAndGet();
+                    if (attempt == 2) yield null;
+                    yield "{\"data\":{\"secret_id\":\"replacement-" + attempt
+                            + "\",\"secret_id_ttl\":60,\"secret_id_num_uses\":100}}";
+                }
+                case "/v1/auth/approle/login" -> input.contains("role-id") && input.contains(expectedSecret.get())
                         ? "{\"auth\":{\"client_token\":\"session-" + loginCount.incrementAndGet()
-                            + "\",\"renewable\":" + reusable + ",\"lease_duration\":60,\"token_type\":\"service\"}}" : null;
+                            + "\",\"metadata\":" + (reusable ? "{\"role_name\":\"fixture-role\"}" : "null")
+                            + ",\"renewable\":" + reusable + ",\"lease_duration\":60,\"token_type\":\"service\"}}" : null;
                 case "/v1/auth/token/renew-self" -> {
                     if (!"session-1".equals(token)) yield null;
                     renewals.incrementAndGet();
@@ -126,6 +164,29 @@ public class DatabaseRotationTest {
                 try (var first = source.getConnection(); var ongoing = first.createStatement()) {
                     first.setAutoCommit(false);
                     ongoing.executeUpdate("insert into events values (1)");
+                    var rotation = new SecretIdRotation(source, sessions);
+                    rotation.refresh();
+                    if (reusable) {
+                        assertEquals(0, issued.get());
+                        assertEquals("bootstrap-value", Files.readString(secret).strip());
+                        roleTtl.set(600);
+                        rotation.refresh();
+                        assertEquals("replacement-1", Files.readString(secret));
+                        now.set(Instant.EPOCH.plusSeconds(29));
+                        rotation.refresh();
+                        assertEquals(1, issued.get());
+                        now.set(Instant.EPOCH.plusSeconds(30));
+                        rotation.refresh();
+                        assertEquals(2, issued.get());
+                        assertEquals("replacement-1", Files.readString(secret));
+                        rotation.refresh();
+                        assertEquals("replacement-3", Files.readString(secret));
+                        expectedSecret.set("replacement-3");
+                        assertEquals(1, loginCount.get());
+                    } else {
+                        assertEquals(0, issued.get());
+                        assertFalse(Files.exists(secret));
+                    }
                     now.set(Instant.EPOCH.plusSeconds(31)); // Parent token expires before the database lease.
                     if (reusable) {
                         source.refresh();
