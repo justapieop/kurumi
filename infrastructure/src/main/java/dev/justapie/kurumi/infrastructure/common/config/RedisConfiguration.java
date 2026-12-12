@@ -31,6 +31,13 @@ public class RedisConfiguration {
     }
 
     public record RedisConnections(String host, int port, int db, boolean tls, Duration timeout) {
+        public RedisConnections withUrl(String url) {
+            if (url.isEmpty()) return this;
+            var endpoint = RedisEndpoint.parse(url);
+            return new RedisConnections(endpoint.host(), endpoint.port(),
+                    endpoint.database() == null ? db : endpoint.database(), endpoint.tls(), timeout);
+        }
+
         public JedisConnectionFactory factory(String username, char[] password) {
             var server = new RedisStandaloneConfiguration(host, port);
             server.setDatabase(db);
@@ -45,9 +52,10 @@ public class RedisConfiguration {
     @Bean
     @Profile("(dev | test) & !prod")
     JedisConnectionFactory localRedisConnectionFactory(RedisConnections redis,
+            @Value("${REDIS_URL:}") String url,
             @Value("${spring.data.redis.username:}") String username,
             @Value("${spring.data.redis.password:}") String password) {
-        return redis.factory(username, password.toCharArray());
+        return redis.withUrl(url).factory(username, password.toCharArray());
     }
 
     @Bean

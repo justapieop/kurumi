@@ -45,6 +45,11 @@ public final class DotEnv implements EnvironmentPostProcessor, Ordered {
                 case "PROFILE" -> value.equals("dev") || value.equals("test") || value.equals("prod");
                 case "DB_USERNAME", "DB_PASSWORD", "REDIS_USERNAME", "REDIS_PASSWORD" -> true;
                 case "OPENBAO_SCHEME" -> value.equals("http") || value.equals("https");
+                case "KURUMI_TOKEN_ISSUER" -> !value.isBlank();
+                case "REDIS_URL" -> {
+                    RedisEndpoint.parse(value);
+                    yield true;
+                }
                 case "OPENBAO_HOST", "OPENBAO_CA_RESOURCE", "OPENBAO_ROLE_ID",
                         "OPENBAO_SECRET_ID_FILE",
                         "OPENBAO_WRAP_TOKEN_FILE", "OPENBAO_REDIS_WRAP_TOKEN_FILE",

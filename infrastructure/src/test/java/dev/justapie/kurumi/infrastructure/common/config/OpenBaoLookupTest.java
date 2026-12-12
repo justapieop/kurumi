@@ -27,6 +27,8 @@ class OpenBaoLookupTest {
                 REDIS_USERNAME=local-cache
                 REDIS_PASSWORD=local-cache-password
                 """);
+        boolean useUrl = profile.equals("dev");
+        if (useUrl) Files.writeString(file, "REDIS_URL=redis://url.local:6381/2\n", java.nio.file.StandardOpenOption.APPEND);
         try (var context = new SpringApplicationBuilder(RedisConfiguration.class).web(WebApplicationType.NONE)
                 .properties(DotEnv.read(file)).run("--spring.profiles.active=" + profile)) {
             var env = context.getEnvironment();
@@ -36,8 +38,9 @@ class OpenBaoLookupTest {
             assertEquals("local-db-password", env.getRequiredProperty("spring.datasource.password"));
             var factory = context.getBean(JedisConnectionFactory.class);
             var redis = factory.getStandaloneConfiguration();
-            assertEquals("redis.local", redis.getHostName());
-            assertEquals(6380, redis.getPort());
+            assertEquals(useUrl ? "url.local" : "redis.local", redis.getHostName());
+            assertEquals(useUrl ? 6381 : 6380, redis.getPort());
+            assertEquals(useUrl ? 2 : 0, redis.getDatabase());
             assertEquals("local-cache", redis.getUsername());
             assertArrayEquals("local-cache-password".toCharArray(), redis.getPassword().get());
             assertSame(factory, context.getBean(StringRedisTemplate.class).getConnectionFactory());

@@ -16,10 +16,21 @@ class DotEnvTest {
             "SPRING_DATA_REDIS_PASSWORD=example", "DB_URL=postgresql://db/app?password=example",
             "DB_URL=postgresql://user:example@db/app", "DB_URL=jdbc:postgresql://db/app", "spring.config.import=file:other.env",
             "REDIS_HOST=localhost", "REDIS_PORT=6379", "SPRING_DATA_REDIS_PORT=65536",
-            "OPENBAO_SCHEME=ftp", "OPENBAO_PORT=0", "OPENBAO_PORT=65536", "OPENBAO_TOKEN=secret"})
+            "OPENBAO_SCHEME=ftp", "OPENBAO_PORT=0", "OPENBAO_PORT=65536", "OPENBAO_TOKEN=secret",
+            "REDIS_URL=redis://user:password@local", "REDIS_URL=http://cache", "REDIS_URL=redis://cache:65536",
+            "REDIS_URL=redis://cache/-1", "REDIS_URL=redis://cache/0?password=example"})
     void rejectsUnsupportedSettings(String input) throws Exception {
         Path file = Files.writeString(directory.resolve(".env"), input);
         assertThrows(IllegalArgumentException.class, () -> DotEnv.read(file));
+    }
+
+    @Test
+    void acceptsRedisUrlWithTlsAndDatabase() throws Exception {
+        var file = Files.writeString(directory.resolve(".env"), "REDIS_URL=rediss://cache.local:6380/3");
+        var settings = DotEnv.read(file);
+        assertEquals(new RedisEndpoint("cache.local", 6380, true, 3),
+                RedisEndpoint.parse(settings.getProperty("REDIS_URL")));
+        assertEquals(new RedisEndpoint("cache.local", 6379, false, null), RedisEndpoint.parse("redis://cache.local"));
     }
 
     @Test
