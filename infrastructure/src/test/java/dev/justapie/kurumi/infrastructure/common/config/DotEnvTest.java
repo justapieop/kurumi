@@ -15,10 +15,32 @@ class DotEnvTest {
     @ValueSource(strings = {"spring.datasource.username=user",
             "SPRING_DATA_REDIS_PASSWORD=example", "DB_URL=postgresql://db/app?password=example",
             "DB_URL=postgresql://user:example@db/app", "DB_URL=jdbc:postgresql://db/app", "spring.config.import=file:other.env",
-            "REDIS_HOST=localhost", "REDIS_PORT=6379", "SPRING_DATA_REDIS_PORT=65536"})
+            "REDIS_HOST=localhost", "REDIS_PORT=6379", "SPRING_DATA_REDIS_PORT=65536",
+            "OPENBAO_SCHEME=ftp", "OPENBAO_PORT=0", "OPENBAO_PORT=65536", "OPENBAO_TOKEN=secret"})
     void rejectsUnsupportedSettings(String input) throws Exception {
         Path file = Files.writeString(directory.resolve(".env"), input);
         assertThrows(IllegalArgumentException.class, () -> DotEnv.read(file));
+    }
+
+    @Test
+    void acceptsOpenBaoSettingsWithoutLocalDatabaseUrl() throws Exception {
+        Path file = Files.writeString(directory.resolve(".env"), """
+                PROFILE=prod
+                OPENBAO_SCHEME=http
+                OPENBAO_HOST=127.0.0.1
+                OPENBAO_PORT=8200
+                OPENBAO_CA_RESOURCE=file:/run/secrets/ca.pem
+                OPENBAO_ROLE_ID=kurumi
+                OPENBAO_WRAP_TOKEN_FILE=/run/secrets/postgres
+                OPENBAO_REDIS_WRAP_TOKEN_FILE=/run/secrets/redis
+                OPENBAO_DATABASE_ROLE=kurumi-postgres
+                OPENBAO_REDIS_ROLE=kurumi-redis
+                """);
+        var settings = DotEnv.read(file);
+        assertEquals("http", settings.getProperty("OPENBAO_SCHEME"));
+        assertEquals("127.0.0.1", settings.getProperty("OPENBAO_HOST"));
+        assertEquals("8200", settings.getProperty("OPENBAO_PORT"));
+        assertEquals("/run/secrets/redis", settings.getProperty("OPENBAO_REDIS_WRAP_TOKEN_FILE"));
     }
 
     @Test

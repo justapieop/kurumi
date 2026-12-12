@@ -21,8 +21,8 @@ public final class DotEnv implements EnvironmentPostProcessor, Ordered {
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
         var settings = read(Path.of(".env"));
-        String url = environment.getProperty("DB_URL", settings.getProperty("DB_URL"));
-        if (url != null && !url.isBlank()) settings.setProperty("kurumi.local-jdbc-url", "jdbc:" + url);
+        String url = environment.getProperty("DB_URL", settings.getProperty("DB_URL", ""));
+        if (!url.isBlank()) settings.setProperty("kurumi.local-jdbc-url", "jdbc:" + url);
         environment.getPropertySources().addLast(new PropertiesPropertySource("kurumiDotEnv", settings));
     }
 
@@ -44,8 +44,11 @@ public final class DotEnv implements EnvironmentPostProcessor, Ordered {
             boolean valid = switch (key) {
                 case "PROFILE" -> value.equals("dev") || value.equals("test") || value.equals("prod");
                 case "DB_USERNAME", "DB_PASSWORD", "REDIS_USERNAME", "REDIS_PASSWORD" -> true;
-                case "SPRING_DATA_REDIS_HOST" -> !value.isBlank();
-                case "SPRING_DATA_REDIS_PORT" -> value.matches("[0-9]{1,5}") && Integer.parseInt(value) > 0
+                case "OPENBAO_SCHEME" -> value.equals("http") || value.equals("https");
+                case "OPENBAO_HOST", "OPENBAO_CA_RESOURCE", "OPENBAO_ROLE_ID",
+                        "OPENBAO_WRAP_TOKEN_FILE", "OPENBAO_REDIS_WRAP_TOKEN_FILE",
+                        "OPENBAO_DATABASE_ROLE", "OPENBAO_REDIS_ROLE", "SPRING_DATA_REDIS_HOST" -> !value.isBlank();
+                case "OPENBAO_PORT", "SPRING_DATA_REDIS_PORT" -> value.matches("[0-9]{1,5}") && Integer.parseInt(value) > 0
                         && Integer.parseInt(value) <= 65535;
                 case "PORT" -> value.matches("[0-9]{1,5}") && Integer.parseInt(value) <= 65535;
                 case "DB_URL" -> value.matches("postgresql://(?:[a-zA-Z0-9.-]+|\\[[0-9a-fA-F:]+\\])(?::[0-9]{1,5})?/[a-zA-Z0-9_.-]+(?:\\?sslmode=(?:disable|allow|prefer|require|verify-ca|verify-full))?");
