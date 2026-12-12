@@ -8,8 +8,8 @@ startup. The app never runs Flyway. Use Python 3 and JDK 25. The script runs
 an independent Gradle build using the repository wrapper, so you do not need
 to install Flyway. On GNU/Linux use `python3` and `./gradlew`.
 
-After configuring the database and credentials below, run from the repository
-root. Check the status first and only start Kurumi after migration succeeds.
+Run from the repository root in an interactive terminal. Check the status
+first and start Kurumi only after migration succeeds.
 
 ```powershell
 python scripts/migrate.py --info
@@ -22,74 +22,34 @@ creates `roles` and `users`. Flyway records versions in `flyway_schema_history`
 and skips applied migrations. For an existing database without Flyway history,
 see [Adopting an existing schema](#adopting-an-existing-schema).
 
-### PostgreSQL permissions and OpenBao
+### Migration credentials
 
-The script reads the repository root `.env` and process environment. Set
-`PROFILE=dev` for local `DB_URL`, `DB_USERNAME` and `DB_PASSWORD`. The default
-is `prod`. An explicit `SPRING_PROFILES_ACTIVE` takes precedence over `PROFILE`.
-In prod, Flyway signs in
-with the same AppRole as Kurumi and a separate service token. It reads a dynamic
-login from `database/creds/<FLYWAY_ROLE>`, prefers the PostgreSQL URL from
-`kurumi-config/prod/postgres` over local `DB_URL`, and runs `SET ROLE` for
-`FLYWAY_OWNER` on every connection. It revokes its token on exit, including
-on migration failure. The runtime pool never supplies migration credentials.
+Each invocation, including `--info`, asks for the target PostgreSQL URL, a
+migration username and a hidden password. Enter a URL such as
+`postgresql://db.example.com:5432/kurumi?sslmode=verify-full` without a
+username, password or `jdbc:` prefix. If `DB_URL` is set in the environment
+or root `.env`, press Enter to accept the displayed URL or type a different
+one. Check the target carefully if production uses an OpenBao KV URL.
 
-The shared AppRole can request migration credentials from any of its sessions.
-The short lease limits exposure after use, but this is not a privilege boundary
-between the running service and the migrator.
+The script connects directly to PostgreSQL in both dev and prod. It skips
+OpenBao and ignores `PROFILE`, `DB_USERNAME` and `DB_PASSWORD`. It uses the
+entered credentials only for this invocation. Keep the migration password
+out of `.env` and command arguments.
 
-#### One-time PostgreSQL setup
+Use a PostgreSQL login that can create objects in the target schema and
+manage existing Kurumi tables and `flyway_schema_history`. Flyway runs as
+that login without switching roles. Use the same schema search path as
+Kurumi. After V1, grant the runtime group schema usage and the necessary
+access to `roles` and `users`. Keep schema changes and migration history
+writes restricted to the migration account.
 
-As a database administrator in the target database, create a stable NOLOGIN
-owner (or reuse the existing migration owner). These examples assume the
-`public` schema. Replace `bao_admin` with the PostgreSQL management user
-configured on the OpenBao database connection. It must already be able to
-create and drop temporary logins.
-
-```sql
-CREATE ROLE kurumi_owner NOLOGIN;
-GRANT USAGE, CREATE ON SCHEMA public TO kurumi_owner;
-GRANT kurumi_owner TO bao_admin WITH ADMIN OPTION;
-```
-
-The OpenBao management user must be trusted to grant membership in that owner.
-Use the same schema search path for both logins. If database CONNECT is
-restricted, also arrange CONNECT for temporary migration logins before SET ROLE.
-For existing installations ensure the owner can alter the existing Kurumi
-tables and `flyway_schema_history`. Keep ordinary runtime logins out of
-`kurumi_owner`. They need schema USAGE and application-table privileges via
-a stable runtime group, including tables created after their initial login.
-For example, if your runtime group is `kurumi_runtime`, grant it USAGE on
-`public` and grant SELECT, INSERT, UPDATE, DELETE on `public.roles` and
-`public.users` after V1. Do not grant write access to the migration history.
-
-#### One-time OpenBao setup
-
-1. Look up the existing PostgreSQL connection with
-   `bao read database/roles/kurumi-postgres`. Use its `db_name` in the
-   [migration role template](openbao/kurumi-flyway.json). Match the SQL owner
-   in that file to `FLYWAY_OWNER`.
-2. Include `kurumi-flyway` in the existing connection's `allowed_roles` at
-   `database/config/<db_name>`. Preserve its other roles and connection settings.
-   Skip this edit if the connection already allows the new role.
-3. Run the following as an OpenBao operator after editing the template. The
-   patch preserves the other fields in the existing KV v2 entry.
-
-```powershell
-bao write database/roles/kurumi-flyway '@openbao/kurumi-flyway.json'
-bao kv patch -mount=kurumi-config prod/resources FLYWAY_ROLE=kurumi-flyway FLYWAY_OWNER=kurumi_owner
-```
-
-4. Keep the [runtime policy](kurumi-policy.hcl) attached to the shared AppRole.
-   Also attach the [migration policy](openbao/kurumi-migrations.hcl) if the
-   AppRole lacks those permissions. To register the policy, run
-   `bao policy write kurumi-migrations openbao/kurumi-migrations.hcl`.
-   Include `kurumi-migrations` in the role's token policies alongside existing
-   policies. If the shared role already has all these permissions, skip this step.
-
-Size both the AppRole service token TTL and the migration credential TTL to
-cover the longest migration and any lock wait. The standalone script does
-not renew the lease. The template defaults to 15 minutes.
+If you set up the previous OpenBao integration, remove
+`OPENBAO_FLYWAY_WRAP_TOKEN_FILE` from `.env`. The runtime AppRole no longer
+needs the `kurumi-migrations` policy or read access to
+`database/creds/kurumi-flyway`. Keep the [runtime policy](kurumi-policy.hcl)
+and existing PostgreSQL and Redis leases in place. The old migration role,
+its `allowed_roles` entry and the `FLYWAY_ROLE` and `FLYWAY_OWNER` KV fields
+can be retired if nothing else uses them.
 
 ### Adopting an existing schema
 
@@ -161,8 +121,7 @@ the previous SecretID. For automation, `--token-stdin` reads a token from a
 trusted pipe. Keep operator tokens out of the project's `.env`.
 
 Kurumi reads the file at every login, including two logins at startup, pool
-replacements and retries. Each production invocation of the migration script
-uses one more login, including `--info`. Size the AppRole's
+replacements and retries. Size the AppRole's
 [SecretID usage and lifetime limits](https://openbao.org/docs/auth/approle/)
 accordingly. Have your secret manager atomically replace the file before either
 limit is reached. Session renewal does not extend the SecretID lifetime.
@@ -172,11 +131,10 @@ While this setting is present, the wrapping-token files are ignored.
 ### Wrapped SecretIDs
 
 If `OPENBAO_SECRET_ID_FILE` is unset, supply separately wrapped AppRole SecretIDs in
-`OPENBAO_WRAP_TOKEN_FILE` for PostgreSQL (default `/run/secrets/openbao/wrap-token`),
-`OPENBAO_REDIS_WRAP_TOKEN_FILE` for Redis and `OPENBAO_FLYWAY_WRAP_TOKEN_FILE` for
-the standalone script (defaults append `.redis` and `.flyway` to the PostgreSQL path).
-Only the script needs the Flyway token. Arrange for the deployment to atomically
-replace each required file with a fresh,
+`OPENBAO_WRAP_TOKEN_FILE` for PostgreSQL (default `/run/secrets/openbao/wrap-token`)
+and `OPENBAO_REDIS_WRAP_TOKEN_FILE` for Redis (defaults to the PostgreSQL path with
+`.redis` appended). Each instance needs a separate single-use wrapping token for each
+backend. Arrange for the deployment to atomically replace each file with a fresh,
 valid token for each login, including retries.
 
 ### Session renewal
@@ -192,13 +150,13 @@ the shortest TTL. See [OpenBao token lifetimes](https://openbao.org/docs/concept
 
 ### Resource names in OpenBao KV
 
-Use one AppRole for both pools, Flyway and Transit. In the existing `kurumi-config` KV v2
-mount, create `prod/resources` with the names of the database roles, migration owner
+Use one AppRole for both pools and Transit. In the existing `kurumi-config` KV v2
+mount, create `prod/resources` with the names of the database roles
 and Transit key. Use an operator identity for this step. The example uses the previous
 defaults. `-cas=0` prevents overwriting an existing entry.
 
 ```powershell
-bao kv put -mount=kurumi-config -cas=0 prod/resources POSTGRES_ROLE=kurumi-postgres REDIS_ROLE=kurumi-redis TRANSIT_KEY=kurumi-jwt-mldsa FLYWAY_ROLE=kurumi-flyway FLYWAY_OWNER=kurumi_owner
+bao kv put -mount=kurumi-config -cas=0 prod/resources POSTGRES_ROLE=kurumi-postgres REDIS_ROLE=kurumi-redis TRANSIT_KEY=kurumi-jwt-mldsa
 ```
 
 If the entry already exists, inspect it with `bao kv get -mount=kurumi-config prod/resources`
@@ -213,8 +171,7 @@ path "kurumi-config/data/prod/resources" {
 ```
 
 Kurumi reads `POSTGRES_ROLE`, `REDIS_ROLE` and `TRANSIT_KEY` once at startup
-through the first pool's session. Only the migration script requires
-`FLYWAY_ROLE` and `FLYWAY_OWNER`. Restart Kurumi after changing
+through the first pool's session. Restart Kurumi after changing
 the names. Redis and PostgreSQL still have independent sessions. The Transit
 key's versions continue to refresh automatically. Changing the key name can
 invalidate outstanding JWTs signed with the previous key.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the independent Flyway build using the repository's Gradle wrapper."""
+"""Run Flyway with PostgreSQL credentials entered at the terminal for this run."""
 
 import argparse
 import os
@@ -16,11 +16,17 @@ def main():
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
     wrapper = root / ("gradlew.bat" if os.name == "nt" else "gradlew")
-    task = "migrationInfo" if args.info else "baselineAndMigrate" if args.baseline else "migrate"
-    command = [str(wrapper), "-p", "scripts", "--console=plain", task]
+    mode = "info" if args.info else "baseline" if args.baseline else "migrate"
+    # Run outside Gradle so the migrator has its own terminal for the hidden password prompt.
+    command = [str(wrapper), "-p", "scripts", "--console=plain", "--quiet", "installDist"]
     if os.name != "nt" and not os.access(wrapper, os.X_OK):
         command.insert(0, "sh")
-    return subprocess.call(command, cwd=root)
+    status = subprocess.call(command, cwd=root)
+    if status:
+        return status
+    executable = "kurumi-migrations.bat" if os.name == "nt" else "kurumi-migrations"
+    launcher = root / "scripts" / "build" / "install" / "kurumi-migrations" / "bin" / executable
+    return subprocess.call([str(launcher), mode], cwd=root)
 
 
 if __name__ == "__main__":

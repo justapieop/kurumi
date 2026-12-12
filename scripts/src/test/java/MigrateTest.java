@@ -1,18 +1,12 @@
 import static org.junit.jupiter.api.Assertions.*;
 
-import com.sun.net.httpserver.HttpServer;
-import io.github.cdimascio.dotenv.Dotenv;
-import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.sql.DriverManager;
+import java.util.ArrayDeque;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.CopyOnWriteArrayList;
 import org.flywaydb.core.api.FlywayException;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
+import org.postgresql.ds.PGSimpleDataSource;
 
 class MigrateTest {
     private final String url = "jdbc:h2:mem:" + UUID.randomUUID()
@@ -51,63 +45,37 @@ class MigrateTest {
     }
 
     @Test
-    void leasesOnlyMigrationCredentialsAndRevokesAfterSuccessAndFailure(@TempDir Path dir) throws Exception {
-        var requests = new CopyOnWriteArrayList<String>();
-        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/v1/", exchange -> {
-            try (exchange) {
-                String path = exchange.getRequestURI().getPath().substring(4);
-                requests.add(path + " " + exchange.getRequestHeaders().getFirst("X-Vault-Token"));
-                String response = switch (path) {
-                    case "auth/approle/login" -> """
-                            {"auth":{"client_token":"session","token_type":"service","lease_duration":600,"renewable":true}}
-                            """;
-                    case "kurumi-config/data/prod/resources" -> """
-                            {"data":{"data":{"POSTGRES_ROLE":"runtime","FLYWAY_ROLE":"ddl","FLYWAY_OWNER":"kurumi_owner"},
-                             "metadata":{"version":1,"created_time":"2026-01-01T00:00:00Z","destroyed":false}}}
-                            """;
-                    case "kurumi-config/data/prod/postgres" -> """
-                            {"data":{"data":{"DB_URL":"postgresql://localhost:5432/kurumi"},
-                             "metadata":{"version":1,"created_time":"2026-01-01T00:00:00Z","destroyed":false}}}
-                            """;
-                    case "database/creds/ddl" -> """
-                            {"lease_id":"db/1","lease_duration":600,"data":{"username":"migration","password":"dummy"}}
-                            """;
-                    case "auth/token/revoke-self" -> "{}";
-                    default -> throw new AssertionError(path);
-                };
-                byte[] body = response.getBytes(StandardCharsets.UTF_8);
-                exchange.getResponseHeaders().set("Content-Type", "application/json");
-                exchange.sendResponseHeaders(200, body.length);
-                exchange.getResponseBody().write(body);
-            }
-        });
-        server.start();
-        try {
-            Path secret = Files.writeString(dir.resolve("test-secret"), "dummy");
-            Files.writeString(dir.resolve(".env"), """
-                    OPENBAO_HOST=127.0.0.1
-                    OPENBAO_PORT=%d
-                    OPENBAO_SCHEME=http
-                    OPENBAO_ROLE_ID=test-role-id
-                    OPENBAO_SECRET_ID_FILE=%s
-                    DB_URL=invalid-fallback
-                    """.formatted(server.getAddress().getPort(), secret.toString().replace('\\', '/')));
-            var env = Dotenv.configure().directory(dir.toString()).load();
-            assertEquals("127.0.0.1", env.get("OPENBAO_HOST"));
-            assertEquals(String.valueOf(server.getAddress().getPort()), env.get("OPENBAO_PORT"));
-            assertEquals(secret, Path.of(env.get("OPENBAO_SECRET_ID_FILE")));
-            var expected = List.of("auth/approle/login null", "kurumi-config/data/prod/resources session",
-                    "kurumi-config/data/prod/postgres session", "database/creds/ddl session", "auth/token/revoke-self session");
-            Migrate.withProduction(env, "info", config -> assertEquals("SET ROLE \"kurumi_owner\"", config.getInitSql()));
-            assertEquals(expected, requests);
-            requests.clear();
-            var error = assertThrows(IllegalStateException.class, () -> Migrate.withProduction(env, "migrate",
-                    config -> { throw new IllegalStateException("failed migration"); }));
-            assertEquals("failed migration", error.getMessage());
-            assertEquals(expected, requests);
-        } finally {
-            server.stop(0);
+    void promptsForFreshCredentialsWithDefaultOrExplicitUrl() {
+        for (String input : List.of("", "postgresql://other:5432/kurumi?sslmode=require")) {
+            var answers = new ArrayDeque<>(List.of(input, "migrator"));
+            var password = " example password ".toCharArray();
+            var result = Migrate.prompt("info", "postgresql://localhost/kurumi",
+                    label -> answers.remove(), () -> password);
+            var connection = assertInstanceOf(PGSimpleDataSource.class, result.getDataSource());
+            assertEquals(input.isEmpty() ? "localhost" : "other", connection.getServerNames()[0]);
+            assertEquals("kurumi", connection.getDatabaseName());
+            if (!input.isEmpty()) assertEquals("require", connection.getSslMode());
+            assertEquals("migrator", connection.getUser());
+            assertEquals(" example password ", connection.getPassword());
+            assertTrue(answers.isEmpty());
+            assertArrayEquals(new char[password.length], password);
         }
+    }
+
+    @Test
+    void rejectsMissingInputsAndCredentialsInUrls() {
+        for (String url : List.of("", "postgresql://user:private@host/db", "postgresql://host/db?password=private")) {
+            var error = assertThrows(IllegalArgumentException.class, () ->
+                    Migrate.prompt("migrate", url, label -> {
+                        assertFalse(label.contains("private"));
+                        return "";
+                    }, () -> fail("Should reject the URL before requesting a password")));
+            assertFalse(error.getMessage().contains("private"));
+        }
+        var answers = new ArrayDeque<>(List.of("postgresql://host/db", "user"));
+        assertThrows(IllegalArgumentException.class, () ->
+                Migrate.prompt("baseline", null, label -> answers.remove(), () -> new char[0]));
+        assertThrows(IllegalArgumentException.class, () ->
+                Migrate.prompt("info", "postgresql://host/db", label -> "", () -> fail("Missing username")));
     }
 }
