@@ -26,12 +26,6 @@ subprojects {
         testImplementation 'org.junit.jupiter:junit-jupiter'
         testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 
-        compileOnly 'org.projectlombok:lombok:1.18.48'
-        annotationProcessor 'org.projectlombok:lombok:1.18.48'
-        implementation 'org.apache.commons:commons-lang3:3.22.0'
-
-        testCompileOnly 'org.projectlombok:lombok:1.18.48'
-        testAnnotationProcessor 'org.projectlombok:lombok:1.18.48'
     }
 
     tasks.withType(JavaCompile).configureEach {
@@ -41,6 +35,13 @@ subprojects {
 
     tasks.withType(Test).configureEach {
         useJUnitPlatform()
+    }
+}
+
+configure([project(':domain'), project(':application'), project(':infrastructure')]) {
+    dependencies {
+        compileOnly 'org.projectlombok:lombok:1.18.48'
+        annotationProcessor 'org.projectlombok:lombok:1.18.48'
     }
 }
 
