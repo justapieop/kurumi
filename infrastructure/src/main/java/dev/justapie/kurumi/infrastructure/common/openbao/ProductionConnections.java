@@ -2,7 +2,7 @@ package dev.justapie.kurumi.infrastructure.common.openbao;
 
 import com.zaxxer.hikari.HikariConfig;
 import dev.justapie.kurumi.infrastructure.common.config.RedisConfiguration.RedisConnections;
-import dev.justapie.kurumi.infrastructure.common.security.TokenSigning.SigningKey;
+import dev.justapie.kurumi.infrastructure.common.security.SigningKey;
 import dev.justapie.kurumi.infrastructure.common.security.TokenSigning.TokenKeys;
 import java.nio.file.Path;
 import java.sql.SQLException;

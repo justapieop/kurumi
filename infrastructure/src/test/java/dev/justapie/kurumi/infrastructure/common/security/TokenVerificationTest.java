@@ -31,7 +31,7 @@ public class TokenVerificationTest {
         }
     }
 
-    private String sign(TokenSigning.SigningKey key, String kid, JWTClaimsSet claims) throws Exception {
+    private String sign(SigningKey key, String kid, JWTClaimsSet claims) throws Exception {
         var jwt = new SignedJWT(new JWSHeader.Builder(MlDsa.ALG).type(JOSEObjectType.JWT).keyID(kid).build(), claims);
         jwt.sign(key.signer());
         return jwt.serialize();
