@@ -6,5 +6,5 @@ import dev.justapie.kurumi.domain.user.User;
 
 public interface CreateUserUseCase {
     @AllowAnonymous
-    public User createNewUser() throws InvalidUserParameter;
+    User createNewUser() throws InvalidUserParameter;
 }
