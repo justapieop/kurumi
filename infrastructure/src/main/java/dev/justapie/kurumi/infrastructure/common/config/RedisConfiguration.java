@@ -23,7 +23,7 @@ import org.springframework.util.StringUtils;
 @EnableCaching
 public class RedisConfiguration {
     @Bean
-    RedisConnections redisConnections(@Value("${spring.data.redis.host:localhost}") String host,
+    public RedisConnections redisConnections(@Value("${spring.data.redis.host:localhost}") String host,
             @Value("${spring.data.redis.port:6379}") int port, @Value("${spring.data.redis.database:0}") int db,
             @Value("${spring.data.redis.ssl.enabled:false}") boolean tls,
             @Value("${spring.data.redis.timeout:5s}") Duration timeout) {
@@ -51,7 +51,7 @@ public class RedisConfiguration {
 
     @Bean
     @Profile("(dev | test) & !prod")
-    JedisConnectionFactory localRedisConnectionFactory(RedisConnections redis,
+    public JedisConnectionFactory localRedisConnectionFactory(RedisConnections redis,
             @Value("${REDIS_URL:}") String url,
             @Value("${spring.data.redis.username:}") String username,
             @Value("${spring.data.redis.password:}") String password) {
@@ -59,12 +59,12 @@ public class RedisConfiguration {
     }
 
     @Bean
-    StringRedisTemplate stringRedisTemplate(RedisConnectionFactory factory) {
+    public StringRedisTemplate stringRedisTemplate(RedisConnectionFactory factory) {
         return new StringRedisTemplate(factory);
     }
 
     @Bean
-    RedisCacheManager cacheManager(RedisConnectionFactory factory,
+    public RedisCacheManager cacheManager(RedisConnectionFactory factory,
             @Value("${spring.cache.redis.time-to-live:10m}") Duration ttl) {
         var writer = RedisCacheWriter.nonLockingRedisCacheWriter(factory, BatchStrategies.scan(512));
         var defaults = RedisCacheConfiguration.defaultCacheConfig().prefixCacheNameWith("kurumi::").entryTtl(ttl);

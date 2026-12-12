@@ -10,7 +10,7 @@ public final class UseCaseAccessDeniedException extends AuthorizationDeniedExcep
 
     private final Reason reason;
 
-    UseCaseAccessDeniedException(Reason reason) {
+    public UseCaseAccessDeniedException(Reason reason) {
         super(reason == Reason.AUTHENTICATION_REQUIRED
                 ? "Authentication is required"
                 : "The caller lacks a required permission");

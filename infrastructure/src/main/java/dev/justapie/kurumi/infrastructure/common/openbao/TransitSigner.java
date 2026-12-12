@@ -10,12 +10,12 @@ import java.util.Base64;
 import java.util.Map;
 import java.util.Set;
 
-final class TransitSigner extends BaseJWSProvider implements JWSSigner {
+public final class TransitSigner extends BaseJWSProvider implements JWSSigner {
     private final RotatingDataSource sessions;
     private final String path;
     private final int version;
 
-    TransitSigner(RotatingDataSource sessions, String key, int version) {
+    public TransitSigner(RotatingDataSource sessions, String key, int version) {
         super(Set.of(MlDsa.ALG));
         if (!key.matches("[A-Za-z0-9_-]+") || version < 1) {
             throw new IllegalArgumentException("Invalid Transit signing key name or version");

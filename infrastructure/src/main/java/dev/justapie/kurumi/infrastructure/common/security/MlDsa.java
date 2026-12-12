@@ -17,14 +17,14 @@ public final class MlDsa {
 
     private MlDsa() {}
 
-    static JWSSigner signer(PrivateKey key) {
+    public static JWSSigner signer(PrivateKey key) {
         return new LocalSigner(key);
     }
 
     private static final class LocalSigner extends BaseJWSProvider implements JWSSigner {
         private final PrivateKey key;
 
-        LocalSigner(PrivateKey key) {
+        private LocalSigner(PrivateKey key) {
             super(Set.of(ALG));
             this.key = key;
         }
@@ -44,7 +44,7 @@ public final class MlDsa {
     private static final class Verifier extends BaseJWSProvider implements JWSVerifier {
         private final PublicKey key;
 
-        Verifier(PublicKey key) {
+        private Verifier(PublicKey key) {
             super(Set.of(ALG));
             this.key = key;
         }
@@ -62,7 +62,7 @@ public final class MlDsa {
     }
 
     private static final class Verifiers extends BaseJWSProvider implements JWSVerifierFactory {
-        Verifiers() { super(Set.of(ALG)); }
+        private Verifiers() { super(Set.of(ALG)); }
 
         public JWSVerifier createJWSVerifier(JWSHeader header, Key key) throws JOSEException {
             if (ALG.equals(header.getAlgorithm()) && key instanceof PublicKey pub) return new Verifier(pub);
@@ -70,7 +70,7 @@ public final class MlDsa {
         }
     }
 
-    static JwtDecoder decoder(Function<String, PublicKey> keys, String issuer) {
+    public static JwtDecoder decoder(Function<String, PublicKey> keys, String issuer) {
         var processor = new DefaultJWTProcessor<SecurityContext>();
         processor.setJWSTypeVerifier(new DefaultJOSEObjectTypeVerifier<>(JOSEObjectType.JWT));
         processor.setJWSKeySelector((header, context) -> {

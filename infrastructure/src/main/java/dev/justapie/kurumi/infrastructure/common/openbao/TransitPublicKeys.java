@@ -13,7 +13,7 @@ import java.util.Map;
 import java.util.regex.Pattern;
 import org.springframework.security.oauth2.jwt.JwtException;
 
-final class TransitPublicKeys {
+public final class TransitPublicKeys {
     private final String name;
     private final Pattern kid;
     private final RotatingDataSource sessions;
@@ -23,14 +23,14 @@ final class TransitPublicKeys {
     private boolean refreshedOnMiss;
     private Map<String, PublicKey> keys = Map.of();
 
-    TransitPublicKeys(String name, RotatingDataSource sessions, Clock clock) {
+    public TransitPublicKeys(String name, RotatingDataSource sessions, Clock clock) {
         this.name = name;
         this.kid = Pattern.compile(Pattern.quote(name) + ":v[1-9][0-9]{0,9}");
         this.sessions = sessions;
         this.clock = clock;
     }
 
-    synchronized PublicKey find(String id) {
+    public synchronized PublicKey find(String id) {
         if (!kid.matcher(id).matches()) return null;
         Instant now = clock.instant();
         if (!now.isBefore(refreshAt)) {
@@ -42,7 +42,7 @@ final class TransitPublicKeys {
         return keys.get(id);
     }
 
-    synchronized int latestSigningVersion() {
+    public synchronized int latestSigningVersion() {
         Instant now = clock.instant();
         if (!now.isBefore(refreshAt)) refresh(now, false);
         if (latestVersion == 0) throw new JwtException("No usable Transit signing version");

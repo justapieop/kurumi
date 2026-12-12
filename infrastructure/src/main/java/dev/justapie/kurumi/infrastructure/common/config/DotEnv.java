@@ -26,7 +26,7 @@ public final class DotEnv implements EnvironmentPostProcessor, Ordered {
         environment.getPropertySources().addLast(new PropertiesPropertySource("kurumiDotEnv", settings));
     }
 
-    static Properties read(Path path) {
+    public static Properties read(Path path) {
         var settings = new Properties();
         if (Files.notExists(path)) return settings;
 

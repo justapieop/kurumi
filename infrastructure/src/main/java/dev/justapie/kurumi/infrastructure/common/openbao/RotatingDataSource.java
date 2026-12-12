@@ -19,7 +19,7 @@ import org.springframework.jdbc.datasource.AbstractDataSource;
 import org.springframework.scheduling.annotation.Scheduled;
 
 @Slf4j
-final class RotatingDataSource extends AbstractDataSource implements AutoCloseable {
+public final class RotatingDataSource extends AbstractDataSource implements AutoCloseable {
     private final Object routing = new Object();
     private final List<Generation> retired = new ArrayList<>();
     private final Supplier<OpenBaoSessions.Session> login;
@@ -29,19 +29,19 @@ final class RotatingDataSource extends AbstractDataSource implements AutoCloseab
     private volatile Generation current;
 
     private static final class Generation {
-        final HikariDataSource pool;
-        final OpenBaoSessions.Session session;
-        final Instant rotateAt;
-        int activeAcquisitions;
+        private final HikariDataSource pool;
+        private final OpenBaoSessions.Session session;
+        private final Instant rotateAt;
+        private int activeAcquisitions;
 
-        Generation(HikariDataSource pool, OpenBaoSessions.Session session, Instant rotateAt) {
+        private Generation(HikariDataSource pool, OpenBaoSessions.Session session, Instant rotateAt) {
             this.pool = pool;
             this.session = session;
             this.rotateAt = rotateAt;
         }
     }
 
-    RotatingDataSource(Supplier<OpenBaoSessions.Session> login, Function<VaultOperations, HikariConfig> poolConfig,
+    public RotatingDataSource(Supplier<OpenBaoSessions.Session> login, Function<VaultOperations, HikariConfig> poolConfig,
                        Function<VaultOperations, String> role, Clock clock) throws SQLException {
         this.login = login;
         this.poolConfig = poolConfig;
@@ -50,7 +50,7 @@ final class RotatingDataSource extends AbstractDataSource implements AutoCloseab
         this.current = prepare();
     }
 
-    <T> T withVault(Function<VaultOperations, T> operation) {
+    protected <T> T withVault(Function<VaultOperations, T> operation) {
         Generation selected = acquire();
         if (selected == null) throw new IllegalStateException("OpenBao session closed");
         try {
@@ -115,7 +115,7 @@ final class RotatingDataSource extends AbstractDataSource implements AutoCloseab
     }
 
     @Scheduled(fixedDelayString = "${kurumi.rotation.poll-interval:5s}")
-    synchronized void refresh() {
+    public synchronized void refresh() {
         if (current == null) return;
         try {
             if (current.session.needsReplacement(clock.instant()) || !clock.instant().isBefore(current.rotateAt)) {

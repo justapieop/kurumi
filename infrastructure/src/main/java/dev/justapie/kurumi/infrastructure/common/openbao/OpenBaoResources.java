@@ -4,13 +4,13 @@ import java.util.Map;
 import org.jspecify.annotations.Nullable;
 import org.springframework.vault.core.VaultOperations;
 
-final class OpenBaoResources {
-    record Names(String postgresRole, String redisRole, String transitKey) {}
+public final class OpenBaoResources {
+    public record Names(String postgresRole, String redisRole, String transitKey) {}
 
     private @Nullable Names names;
 
     // Only absence permits fallback. In particular, never turn a denied KV read into a host change.
-    static String url(VaultOperations vault, String path, String field, String fallback) {
+    public static String url(VaultOperations vault, String path, String field, String fallback) {
         var entry = vault.opsForVersionedKeyValue("kurumi-config").get(path);
         if (entry == null || !entry.hasData() || !entry.getRequiredData().containsKey(field)) return fallback;
         var value = entry.getRequiredData().get(field);
@@ -19,7 +19,7 @@ final class OpenBaoResources {
     }
 
     // Reuse the first pool's login. Keep a single KV version for all pools and signing.
-    synchronized Names get(VaultOperations vault) {
+    public synchronized Names get(VaultOperations vault) {
         if (names == null) {
             var entry = vault.opsForVersionedKeyValue("kurumi-config").get("prod/resources");
             if (entry == null || !entry.hasData()) {

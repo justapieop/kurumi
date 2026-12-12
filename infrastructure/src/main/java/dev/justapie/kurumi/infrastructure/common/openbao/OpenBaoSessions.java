@@ -18,12 +18,12 @@ import org.springframework.vault.core.VaultOperations;
 import org.springframework.vault.core.VaultTemplate;
 import org.springframework.vault.support.VaultToken;
 
-record OpenBaoSessions(RestTemplateBuilder client, String role, Path wrapperFile, Clock clock, @Nullable Path secretFile) {
-    Session login() {
+public record OpenBaoSessions(RestTemplateBuilder client, String role, Path wrapperFile, Clock clock, @Nullable Path secretFile) {
+    public Session login() {
         return login(wrapperFile);
     }
 
-    Session login(Path wrappingTokenFile) {
+    public Session login(Path wrappingTokenFile) {
         try {
             String value = Files.readString(secretFile == null ? wrappingTokenFile : secretFile).strip();
             if (value.isBlank()) throw new IllegalStateException("Empty OpenBao login file");
@@ -45,14 +45,14 @@ record OpenBaoSessions(RestTemplateBuilder client, String role, Path wrapperFile
     }
 
     // Owned by one pool generation. Only its synchronized refresh loop mutates the deadlines.
-    static final class Session {
+    public static final class Session {
         private final VaultOperations vault;
         private Instant expires;
         private Instant renewAt;
         private Instant retryUntil;
         private boolean renewable;
 
-        Session(VaultOperations vault, Instant issued, Duration ttl, boolean renewable) {
+        public Session(VaultOperations vault, Instant issued, Duration ttl, boolean renewable) {
             this.vault = vault;
             schedule(issued, ttl, renewable);
         }
@@ -64,15 +64,15 @@ record OpenBaoSessions(RestTemplateBuilder client, String role, Path wrapperFile
             retryUntil = expires.minus(ttl.dividedBy(4));
         }
 
-        VaultOperations vault() {
+        protected VaultOperations vault() {
             return vault;
         }
 
-        Instant expires() {
+        public Instant expires() {
             return expires;
         }
 
-        boolean needsReplacement(Instant now) {
+        public boolean needsReplacement(Instant now) {
             if (now.isBefore(renewAt)) return false;
             if (!renewable || !now.isBefore(expires)) return true;
             try {
@@ -96,12 +96,12 @@ record OpenBaoSessions(RestTemplateBuilder client, String role, Path wrapperFile
             }
         }
 
-        void revoke() {
+        public void revoke() {
             vault.write("auth/token/revoke-self", Map.of());
         }
     }
 
-    static String required(Map<String, Object> data, String key) {
+    public static String required(Map<String, Object> data, String key) {
         if (data.get(key) instanceof String value && !value.isBlank()) return value;
         throw new IllegalStateException("OpenBao credential is missing " + key);
     }

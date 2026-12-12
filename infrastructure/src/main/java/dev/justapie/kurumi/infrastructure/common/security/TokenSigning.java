@@ -30,7 +30,7 @@ public class TokenSigning {
 
     @Bean
     @Profile("(dev | test) & !prod")
-    TokenKeys localSigningKey() throws GeneralSecurityException {
+    public TokenKeys localSigningKey() throws GeneralSecurityException {
         var pair = KeyPairGenerator.getInstance(MlDsa.ALG.getName()).generateKeyPair();
         String kid = Base64URL.encode(MessageDigest.getInstance("SHA-256").digest(pair.getPublic().getEncoded())).toString();
         var key = new SigningKey(kid, MlDsa.signer(pair.getPrivate()));
@@ -38,13 +38,13 @@ public class TokenSigning {
     }
 
     @Bean
-    org.springframework.security.oauth2.jwt.JwtDecoder jwtDecoder(TokenKeys key,
+    public org.springframework.security.oauth2.jwt.JwtDecoder jwtDecoder(TokenKeys key,
             @Value("${kurumi.token.issuer:kurumi}") String issuer) {
         return MlDsa.decoder(key.verificationKey(), issuer);
     }
 
     @Bean
-    TokenSigner tokenSigner(TokenKeys keys, @Value("${kurumi.token.issuer:kurumi}") String issuer,
+    public TokenSigner tokenSigner(TokenKeys keys, @Value("${kurumi.token.issuer:kurumi}") String issuer,
             @Value("${kurumi.token.ttl:5m}") Duration ttl) {
         if (issuer.isBlank() || ttl.compareTo(Duration.ofSeconds(1)) < 0) {
             throw new IllegalArgumentException("Token signing requires an issuer and a TTL of at least one second");

@@ -17,28 +17,28 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Lazy;
 
 @Configuration(proxyBeanMethods = false)
-class UseCaseConfiguration {
+public class UseCaseConfiguration {
     @Bean
-    UseCaseAuthorization useCaseAuthorization() {
+    public UseCaseAuthorization useCaseAuthorization() {
         return new UseCaseAuthorization();
     }
 
     @Bean
     @Lazy(false)
-    SignTokenUseCase signTokenUseCase(UseCaseAuthorization authorization, TokenSigner signer) {
+    public SignTokenUseCase signTokenUseCase(UseCaseAuthorization authorization, TokenSigner signer) {
         return authorization.protect(SignTokenUseCase.class, new SignTokenService(signer));
     }
 
     @Bean
     @Lazy(false)
-    CreateRoleUseCase createRoleUseCase(UseCaseAuthorization authorization,
+    public CreateRoleUseCase createRoleUseCase(UseCaseAuthorization authorization,
                                         RoleIdRepository ids, RoleRepository roles) {
         return authorization.protect(CreateRoleUseCase.class, new CreateRoleService(ids, roles));
     }
 
     @Bean
     @Lazy(false)
-    CreateUserUseCase createUserUseCase(UseCaseAuthorization authorization,
+    public CreateUserUseCase createUserUseCase(UseCaseAuthorization authorization,
                                         UserIdRepository ids, UserRepository users) {
         return authorization.protect(CreateUserUseCase.class, new CreateUserService(users, ids));
     }

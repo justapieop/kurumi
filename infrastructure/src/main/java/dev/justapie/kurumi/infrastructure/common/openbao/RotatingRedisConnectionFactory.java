@@ -28,7 +28,7 @@ import redis.clients.jedis.DefaultRedisCredentials;
 import redis.clients.jedis.RedisCredentials;
 
 @Slf4j
-final class RotatingRedisConnectionFactory implements RedisConnectionFactory, AutoCloseable {
+public final class RotatingRedisConnectionFactory implements RedisConnectionFactory, AutoCloseable {
     private static final PassThroughExceptionTranslationStrategy EXCEPTIONS =
             new PassThroughExceptionTranslationStrategy(new JedisExceptionConverter());
 
@@ -41,19 +41,19 @@ final class RotatingRedisConnectionFactory implements RedisConnectionFactory, Au
     private Generation current;
 
     private static final class Generation {
-        final JedisConnectionFactory factory;
-        final OpenBaoSessions.Session session;
-        final Instant rotateAt;
-        int borrowers;
+        private final JedisConnectionFactory factory;
+        private final OpenBaoSessions.Session session;
+        private final Instant rotateAt;
+        private int borrowers;
 
-        Generation(JedisConnectionFactory factory, OpenBaoSessions.Session session, Instant rotateAt) {
+        private Generation(JedisConnectionFactory factory, OpenBaoSessions.Session session, Instant rotateAt) {
             this.factory = factory;
             this.session = session;
             this.rotateAt = rotateAt;
         }
     }
 
-    RotatingRedisConnectionFactory(Supplier<OpenBaoSessions.Session> login,
+    public RotatingRedisConnectionFactory(Supplier<OpenBaoSessions.Session> login,
             BiFunction<VaultOperations, RedisCredentials, JedisConnectionFactory> factory,
             Function<VaultOperations, String> role, Clock clock) {
         this.login = login;
@@ -139,7 +139,7 @@ final class RotatingRedisConnectionFactory implements RedisConnectionFactory, Au
     }
 
     @Scheduled(fixedDelayString = "${kurumi.rotation.poll-interval:5s}")
-    synchronized void refresh() {
+    public synchronized void refresh() {
         if (current == null) return;
         if (current.session.needsReplacement(clock.instant()) || !clock.instant().isBefore(current.rotateAt)) {
             try {

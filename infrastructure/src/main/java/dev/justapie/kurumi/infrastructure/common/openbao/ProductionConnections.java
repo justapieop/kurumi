@@ -27,14 +27,14 @@ import org.springframework.vault.support.SslConfiguration;
 @Configuration(proxyBeanMethods = false)
 @Profile("prod")
 @EnableScheduling
-class ProductionConnections {
+public class ProductionConnections {
     @Bean
-    OpenBaoResources openBaoResources() {
+    public OpenBaoResources openBaoResources() {
         return new OpenBaoResources();
     }
 
     @Bean
-    OpenBaoSessions openBaoSessions(ResourceLoader resources,
+    public OpenBaoSessions openBaoSessions(ResourceLoader resources,
             @Value("${spring.cloud.vault.host}") String host, @Value("${spring.cloud.vault.port}") int port,
             @Value("${spring.cloud.vault.scheme}") String scheme,
             @Value("${spring.cloud.vault.ssl.trust-store}") String ca,
@@ -63,7 +63,7 @@ class ProductionConnections {
     }
 
     @Bean
-    RotatingDataSource dataSource(OpenBaoSessions sessions, Environment environment,
+    public RotatingDataSource dataSource(OpenBaoSessions sessions, Environment environment,
             OpenBaoResources resources) throws SQLException {
         return new RotatingDataSource(sessions::login, vault -> {
             var url = OpenBaoResources.url(vault, "prod/postgres", "DB_URL", environment.getProperty("DB_URL", ""));
@@ -77,7 +77,7 @@ class ProductionConnections {
     }
 
     @Bean
-    ThreadPoolTaskScheduler taskScheduler() {
+    public ThreadPoolTaskScheduler taskScheduler() {
         var scheduler = new ThreadPoolTaskScheduler();
         scheduler.setPoolSize(2);
         scheduler.setThreadNamePrefix("credential-refresh-");
@@ -85,7 +85,7 @@ class ProductionConnections {
     }
 
     @Bean
-    TokenKeys transitSigningKey(RotatingDataSource database, OpenBaoResources resources) {
+    public TokenKeys transitSigningKey(RotatingDataSource database, OpenBaoResources resources) {
         var name = database.withVault(resources::get).transitKey();
         var publicKeys = new TransitPublicKeys(name, database, Clock.systemUTC());
         return new TokenKeys(() -> {
@@ -95,7 +95,7 @@ class ProductionConnections {
     }
 
     @Bean
-    RotatingRedisConnectionFactory redisConnectionFactory(OpenBaoSessions sessions, RedisConnections redis,
+    public RotatingRedisConnectionFactory redisConnectionFactory(OpenBaoSessions sessions, RedisConnections redis,
             OpenBaoResources resources,
             @Value("${REDIS_URL:}") String fallbackUrl,
             @Value("${kurumi.openbao.redis-wrap-token-file}") Path wrapper) {
