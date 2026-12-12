@@ -32,6 +32,15 @@ path "transit/keys/kurumi-jwt-mldsa" {
   capabilities = ["read"]
 }
 
+# Match both paths to the login role. Check SecretID limits and issue only for this role.
+path "auth/approle/role/kurumi-prod" {
+  capabilities = ["read"]
+}
+
+path "auth/approle/role/kurumi-prod/secret-id" {
+  capabilities = ["update"]
+}
+
 # Each pool renews and revokes its own service token.
 path "auth/token/renew-self" {
   capabilities = ["update"]

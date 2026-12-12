@@ -103,8 +103,8 @@ Use `--list-roles` to list names only. If the operator lacks list access, pass
 
 The operator needs read access to the matching role and its `role-id` endpoint
 and update access to its `secret-id` endpoint with an unwrapped response.
-Automatic discovery also needs list access on `auth/approle/role`. Keep these
-permissions separate from Kurumi's runtime policy. The script checks the role
+Automatic discovery also needs operator-only list access on `auth/approle/role`.
+The script checks the role
 allows multiple uses before issuance.
 
 For an AppRole limited to one or two uses, an operator can run
@@ -121,12 +121,30 @@ the previous SecretID. For automation, `--token-stdin` reads a token from a
 trusted pipe. Keep operator tokens out of the project's `.env`.
 
 Kurumi reads the file at every login, including two logins at startup, pool
-replacements and retries. Size the AppRole's
-[SecretID usage and lifetime limits](https://openbao.org/docs/auth/approle/)
-accordingly. Have your secret manager atomically replace the file before either
-limit is reached. Session renewal does not extend the SecretID lifetime.
-No session token is persisted. A restart authenticates again with the file.
-While this setting is present, the wrapping-token files are ignored.
+replacements and retries. Allow enough uses for both pools,
+restarts and retries between refreshes. In this mode the SecretID file takes
+precedence over both wrapping-token files.
+
+### Internal SecretID rotation
+
+Apply the updated [runtime policy](kurumi-policy.hcl) before deployment. Match
+both AppRole paths to the role used for login (the example uses `kurumi-prod`). Configure
+a finite positive SecretID TTL and at least three uses or unlimited uses.
+
+Kurumi reads `auth.metadata.role_name` from the active PostgreSQL pool's OpenBao
+login. Missing or invalid names prevent rotation and leave the file unchanged.
+The same session checks the role's SecretID limits and issues a fresh SecretID
+on the first scheduled pass and halfway through each
+issued TTL. Allow time for the polling interval and retries. Each instance needs
+its own private, writable directory and regular SecretID file. Mount the directory
+so atomic replacements are visible. A failed refresh preserves the previous
+file and retries on the next poll. Existing sessions continue independently.
+
+The runtime policy allows issuing credentials for this AppRole, so a compromised
+session could obtain another login. Keep role administration and discovery
+permissions with the operator. If the file expires while Kurumi is offline or
+its use limit is exhausted and sessions are lost, run
+`python scripts/new-secret-id.py --role kurumi-prod --force` to recover.
 
 ### Wrapped SecretIDs
 
