@@ -9,5 +9,5 @@ import java.util.BitSet;
 
 public interface CreateRoleUseCase {
     @RequirePermission(Permission.RoleCreate)
-    Role createNewRole(String name, BitSet permission, boolean active) throws InvalidRoleParameter;
+    public Role createNewRole(String name, BitSet permission, boolean active) throws InvalidRoleParameter;
 }

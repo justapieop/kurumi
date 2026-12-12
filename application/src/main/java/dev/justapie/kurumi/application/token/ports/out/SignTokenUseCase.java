@@ -5,5 +5,5 @@ import dev.justapie.kurumi.domain.role.Permission;
 
 public interface SignTokenUseCase {
     @RequirePermission(Permission.Super)
-    String signToken(String data);
+    public String signToken(String data);
 }
