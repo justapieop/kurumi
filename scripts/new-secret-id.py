@@ -165,7 +165,7 @@ def provision(args):
             raise ValueError(f"OpenBao did not return a valid secret_id_num_uses for {role}. No changes made.")
         if uses in (1, 2) and args.set_secret_id_uses is None:
             raise ValueError(
-                f"AppRole {role} has secret_id_num_uses={uses}. Kurumi needs two logins at startup, one per migration run and more for rotation. "
+                f"AppRole {role} has secret_id_num_uses={uses}. Kurumi needs two logins at startup and more for rotation. "
                 "An operator can rerun with --set-secret-id-uses N to change the role's limit for new SecretIDs."
             )
         if args.set_secret_id_uses is not None and uses not in (1, 2, args.set_secret_id_uses):
