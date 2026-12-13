@@ -4,10 +4,16 @@ import com.zaxxer.hikari.HikariConfig;
 import dev.justapie.kurumi.infrastructure.common.config.RedisConfiguration.RedisConnections;
 import dev.justapie.kurumi.infrastructure.common.security.SigningKey;
 import dev.justapie.kurumi.infrastructure.common.security.TokenSigning.TokenKeys;
+import java.io.IOException;
 import java.nio.file.Path;
+import java.security.GeneralSecurityException;
 import java.sql.SQLException;
 import java.time.Clock;
 import java.util.Set;
+import org.apache.hc.client5.http.impl.DefaultHttpRequestRetryStrategy;
+import org.apache.hc.client5.http.protocol.HttpClientContext;
+import org.apache.hc.core5.http.HttpResponse;
+import org.apache.hc.core5.http.protocol.HttpContext;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.bind.Bindable;
 import org.springframework.boot.context.properties.bind.Binder;
@@ -16,6 +22,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.env.Environment;
 import org.springframework.core.io.ResourceLoader;
+import org.springframework.http.client.HttpComponentsClientHttpRequestFactory;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.vault.client.ClientHttpRequestFactoryFactory;
@@ -40,7 +47,7 @@ public class ProductionConnections {
             @Value("${spring.cloud.vault.ssl.trust-store}") String ca,
             @Value("${spring.cloud.vault.app-role.role-id}") String role,
             @Value("${kurumi.openbao.wrap-token-file}") Path wrapper,
-            @Value("${OPENBAO_SECRET_ID_FILE:}") String secretFile) {
+            @Value("${OPENBAO_SECRET_ID_FILE:}") String secretFile) throws IOException, GeneralSecurityException {
         if (!secretFile.isBlank() && "http".equals(scheme)
                 && !Set.of("127.0.0.1", "localhost", "::1").contains(host)) {
             throw new IllegalArgumentException("Reusable AppRole SecretIDs require HTTPS outside loopback");
@@ -56,7 +63,17 @@ public class ProductionConnections {
         };
         var endpoint = VaultEndpoint.create(host, port);
         endpoint.setScheme(scheme);
-        var requestFactory = ClientHttpRequestFactoryFactory.create(new ClientOptions(), ssl);
+        // HttpClient otherwise repeats even POSTs on 429/503 before the shared login backoff sees them.
+        var http = ClientHttpRequestFactoryFactory.HttpComponents.getHttpClientBuilder(new ClientOptions(), ssl)
+                .setRetryStrategy(new DefaultHttpRequestRetryStrategy() {
+                    @Override
+                    public boolean retryRequest(HttpResponse response, int count, HttpContext context) {
+                        var request = HttpClientContext.cast(context).getRequest();
+                        return !"/v1/auth/approle/login".equals(request.getPath())
+                                && super.retryRequest(response, count, context);
+                    }
+                }).build();
+        var requestFactory = new HttpComponentsClientHttpRequestFactory(http);
         var client = RestTemplateBuilder.builder().endpoint(endpoint).requestFactory(requestFactory);
         return new OpenBaoSessions(client, role, wrapper, Clock.systemUTC(),
                 secretFile.isBlank() ? null : Path.of(secretFile));
