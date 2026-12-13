@@ -11,8 +11,10 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.regex.Pattern;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.oauth2.jwt.JwtException;
 
+@Slf4j
 public final class TransitPublicKeys {
     private final String name;
     private final Pattern kid;
@@ -45,7 +47,7 @@ public final class TransitPublicKeys {
     public synchronized int latestSigningVersion() {
         Instant now = clock.instant();
         if (!now.isBefore(refreshAt)) refresh(now, false);
-        if (latestVersion == 0) throw new JwtException("No usable Transit signing version");
+        if (keys.isEmpty()) throw new JwtException("No usable Transit signing version");
         return latestVersion;
     }
 
@@ -53,7 +55,6 @@ public final class TransitPublicKeys {
         refreshAt = now.plusSeconds(5);
         refreshedOnMiss = onMiss;
         keys = Map.of();
-        latestVersion = 0;
         var response = sessions.withVault(vault -> vault.read("transit/keys/" + name));
         if (response == null) throw new JwtException("Missing Transit key metadata");
         var metadata = response.getRequiredData();
@@ -75,6 +76,9 @@ public final class TransitPublicKeys {
             throw new JwtException("Missing latest Transit signing key");
         }
         keys = Map.copyOf(loaded);
+        if (latestVersion != 0 && latestVersion != latest.intValue()) {
+            log.info("OpenBao Transit signing key version changed from {} to {}", latestVersion, latest.intValue());
+        }
         latestVersion = latest.intValue();
     }
 
