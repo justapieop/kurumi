@@ -5,6 +5,8 @@ import dev.justapie.kurumi.application.annotations.RequireAuthentication;
 import dev.justapie.kurumi.application.annotations.RequirePermission;
 import dev.justapie.kurumi.domain.role.Permission;
 import dev.justapie.kurumi.domain.role.Role;
+import lombok.NonNull;
+import lombok.RequiredArgsConstructor;
 import org.aopalliance.intercept.MethodInvocation;
 import org.springframework.aop.Pointcut;
 import org.springframework.aop.framework.ProxyFactory;
@@ -25,7 +27,6 @@ import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Supplier;
 
@@ -127,13 +128,10 @@ public final class UseCaseAuthorization {
     }
 
     /** The role resolved by the trusted authentication adapter for the current request. */
+    @RequiredArgsConstructor
     public static final class KurumiPrincipal {
-        private final Optional<Role> role;
+        @NonNull private final Optional<Role> role;
         private final Map<Permission, Boolean> decisions = new EnumMap<>(Permission.class);
-
-        public KurumiPrincipal(Optional<Role> role) {
-            this.role = Objects.requireNonNull(role);
-        }
 
         private synchronized boolean hasPermission(Permission permission) {
             return decisions.computeIfAbsent(permission,
