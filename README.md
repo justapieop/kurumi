@@ -160,6 +160,27 @@ permissions with the operator. If the file expires while Kurumi is offline or
 its use limit is exhausted and sessions are lost, run
 `python scripts/new-secret-id.py --role kurumi-prod --force` to recover.
 
+### OpenBao health
+
+In production, `GET /actuator/health/openbao` shows three statuses under
+`components.openBaoCredentials.components`. Checks use local state and never
+contact OpenBao. The endpoint hides credential values and error details.
+
+| Indicator | Meaning |
+| --- | --- |
+| `authentication` | `DOWN` after an AppRole login fails, including a missing login file. A successful login with the affected file clears the failure. |
+| `secretIdRotation` | `UNKNOWN` before the first attempt, `DOWN` after a failed rotation, and `UP` after a successful file replacement. |
+| `secretIdExpiration` | `UNKNOWN` until Kurumi issues a SecretID, `EXPIRING` in the final quarter of its TTL, and `DOWN` at expiry. |
+
+The expiry check tracks the last SecretID Kurumi wrote in this process. It
+cannot infer the lifetime of an operator-provisioned file. Failed rotations
+preserve the previous deadline. Wrapped-token deployments report only
+`authentication`.
+
+Alert on `EXPIRING` even though the warning alone returns HTTP 200. A `DOWN`
+indicator returns HTTP 503 for the group and aggregate health. Liveness and
+readiness remain independent of these checks.
+
 ### Wrapped SecretIDs
 
 If `OPENBAO_SECRET_ID_FILE` is unset, supply separately wrapped AppRole SecretIDs in
