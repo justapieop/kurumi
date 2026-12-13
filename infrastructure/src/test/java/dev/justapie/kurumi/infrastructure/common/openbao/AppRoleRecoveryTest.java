@@ -1,11 +1,12 @@
 package dev.justapie.kurumi.infrastructure.common.openbao;
 
+import dev.justapie.kurumi.infrastructure.common.CaptureServiceLogs;
+
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import com.zaxxer.hikari.HikariConfig;
 import dev.justapie.kurumi.infrastructure.common.config.RedisConfiguration.RedisConnections;
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -29,7 +30,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.health.contributor.HealthIndicator;
 import org.springframework.boot.health.contributor.Status;
 import org.springframework.core.io.DefaultResourceLoader;
-import org.springframework.web.client.RestClientResponseException;
+import org.springframework.boot.test.system.CapturedOutput;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -117,7 +118,9 @@ class AppRoleRecoveryTest {
     void wrappedLoginFailureOnlyClearsWhenThatPoolRecovers() throws IOException {
         var wrapper = Files.writeString(directory.resolve("wrap"), "pg-wrapper");
         var wrapped = new OpenBaoSessions(sessions.client(), "role", wrapper, sessions.clock(), null);
-        assertThrows(UncheckedIOException.class, () -> wrapped.login(redisWrapper));
+        var failure = assertThrows(OpenBaoSessions.LoginDeferredException.class, () -> wrapped.login(redisWrapper));
+        assertFalse(failure.getMessage().contains(redisWrapper.toString()));
+        assertNull(failure.getCause());
         wrapped.login().revoke();
         assertTrue(wrapped.authenticationFailed());
         Files.writeString(redisWrapper, "redis-wrapper");
@@ -148,10 +151,13 @@ class AppRoleRecoveryTest {
 
     @ParameterizedTest
     @ValueSource(ints = {429, 503})
-    void transientFailureBackoffIsSharedBoundedAndResetBySuccess(int status) {
+    @CaptureServiceLogs
+    void transientFailureBackoffIsSharedBoundedAndResetBySuccess(int status, CapturedOutput output) {
         failureStatus = status;
         for (int delay : new int[]{5, 10, 20, 40, 60, 60}) {
-            assertThrows(RestClientResponseException.class, () -> sessions.login());
+            var error = assertThrows(OpenBaoSessions.LoginDeferredException.class, () -> sessions.login());
+            assertNull(error.getCause());
+            assertFalse(error.getMessage().contains("private-response"));
             assertTrue(sessions.authenticationFailed());
             now.updateAndGet(time -> time.plusSeconds(delay - 1));
             assertThrows(OpenBaoSessions.LoginDeferredException.class, () -> sessions.login(redisWrapper));
@@ -161,8 +167,11 @@ class AppRoleRecoveryTest {
         failureStatus = 0;
         sessions.login(redisWrapper).revoke();
         assertFalse(sessions.authenticationFailed());
+        assertEquals(1, output.getAll().lines().filter(line -> line.contains("OpenBao AppRole login failed")).count());
+        assertTrue(output.getAll().contains("OpenBao AppRole login recovered after 6 failed attempts in 195000 ms"));
+        assertFalse(output.getAll().contains("private-response"));
         failureStatus = status;
-        assertThrows(RestClientResponseException.class, () -> sessions.login());
+        assertThrows(OpenBaoSessions.LoginDeferredException.class, () -> sessions.login());
         now.updateAndGet(time -> time.plusSeconds(5));
         failureStatus = 0;
         sessions.login(redisWrapper).revoke();
@@ -179,7 +188,7 @@ class AppRoleRecoveryTest {
                 int id = attempts.incrementAndGet();
                 if (failureStatus != 0 && !body.contains("replacement")) {
                     status = failureStatus;
-                    json = "{\"errors\":[\"login failed\"]}";
+                    json = "{\"errors\":[\"private-response\"]}";
                 } else {
                     json = """
                             {"auth":{"client_token":"session-%d","lease_duration":600,"token_type":"service",

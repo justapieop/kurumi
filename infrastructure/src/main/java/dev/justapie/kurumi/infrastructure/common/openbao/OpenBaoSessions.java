@@ -11,7 +11,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -40,7 +39,7 @@ public final class OpenBaoSessions {
     @Getter private final Clock clock;
     @Getter private final @Nullable Path secretFile;
     private @Nullable LoginFailure failure;
-    private final Set<Path> failedLogins = ConcurrentHashMap.newKeySet();
+    private final Map<Path, FailureWindow> failedLogins = new ConcurrentHashMap<>();
 
     private record LoginFailure(byte[] fingerprint, Instant retryAt, int delaySeconds) {}
 
@@ -70,11 +69,21 @@ public final class OpenBaoSessions {
         // A successful wrapped login for one pool must not clear the other pool's failure.
         try {
             var session = secretFile == null ? loginWrapped(file) : loginWithSecretId(file);
-            failedLogins.remove(file);
+            var previous = failedLogins.remove(file);
+            if (previous != null) previous.recovered(clock.instant(), log, "OpenBao AppRole login");
             return session;
+        } catch (LoginDeferredException deferred) {
+            // No login request was made on this poll.
+            throw deferred;
         } catch (RuntimeException ex) {
-            failedLogins.add(file);
-            throw ex;
+            boolean rejected = failure != null && failure.retryAt().equals(Instant.MAX);
+            failedLogins.compute(file, (ignored, previous) -> FailureWindow.record(
+                    previous, clock.instant(), log, "OpenBao AppRole login",
+                    rejected ? "Waiting for a different SecretID" : "Check login file and OpenBao availability"));
+            // Spring may print this exception during startup. Discard file paths and server responses.
+            throw new LoginDeferredException(rejected
+                    ? "OpenBao rejected AppRole login, replace the SecretID file"
+                    : "OpenBao AppRole login failed");
         }
     }
 
@@ -112,19 +121,18 @@ public final class OpenBaoSessions {
         }
         try {
             var session = authenticate(secretId);
-            if (failure != null) log.info("OpenBao AppRole login recovered");
             failure = null;
             return session;
         } catch (RestClientException ex) {
             int status = ex instanceof RestClientResponseException response ? response.getStatusCode().value() : 0;
             if (status == 400 || status == 401 || status == 403) {
                 failure = new LoginFailure(fingerprint, Instant.MAX, 0);
-                log.warn("OpenBao AppRole login rejected (HTTP {}), waiting for a different SecretID", status);
-                throw new LoginDeferredException("OpenBao rejected AppRole login, replace the SecretID file");
+                log.debug("OpenBao login rejected (HTTP {}), waiting for a different SecretID", status);
+                throw ex;
             }
             int delay = previous == null ? 5 : Math.min(60, previous.delaySeconds() * 2);
             failure = new LoginFailure(fingerprint, clock.instant().plusSeconds(delay), delay);
-            log.warn("OpenBao AppRole login failed ({}), retrying in {}s", ex.getClass().getSimpleName(), delay);
+            log.debug("OpenBao login retry deferred for {}s", delay);
             throw ex;
         }
     }
@@ -164,6 +172,7 @@ public final class OpenBaoSessions {
         private Instant renewAt;
         private Instant retryUntil;
         private boolean renewable;
+        private @Nullable FailureWindow renewalFailures;
 
         public Session(VaultOperations vault, Instant issued, Duration ttl, boolean renewable) {
             this(vault, issued, ttl, renewable, null);
@@ -192,6 +201,10 @@ public final class OpenBaoSessions {
                     throw new IllegalStateException("Missing renewal TTL");
                 }
                 var duration = Duration.ofSeconds(ttl.longValue());
+                if (renewalFailures != null) {
+                    renewalFailures.recovered(now, log, "OpenBao session renewal");
+                    renewalFailures = null;
+                }
                 // A max-TTL cap can return success without extending the session.
                 if (!now.plus(duration).isAfter(expires)) {
                     renewable = false;
@@ -200,7 +213,8 @@ public final class OpenBaoSessions {
                 schedule(now, duration, Boolean.TRUE.equals(auth.get("renewable")));
                 return false;
             } catch (RuntimeException failure) {
-                log.warn("OpenBao session renewal failed ({})", failure.getClass().getSimpleName());
+                renewalFailures = FailureWindow.record(renewalFailures, now, log, "OpenBao session renewal",
+                        "Check OpenBao availability and renewal permissions");
                 return !now.isBefore(retryUntil);
             }
         }

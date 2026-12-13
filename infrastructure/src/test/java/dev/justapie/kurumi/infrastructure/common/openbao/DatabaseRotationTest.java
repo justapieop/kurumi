@@ -1,5 +1,7 @@
 package dev.justapie.kurumi.infrastructure.common.openbao;
 
+import dev.justapie.kurumi.infrastructure.common.CaptureServiceLogs;
+
 import com.sun.net.httpserver.HttpServer;
 import com.zaxxer.hikari.HikariConfig;
 import java.net.InetSocketAddress;
@@ -19,13 +21,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.test.system.CapturedOutput;
-import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.core.io.DefaultResourceLoader;
 import org.springframework.vault.core.VaultOperations;
 import org.springframework.vault.support.VaultResponse;
@@ -84,7 +84,7 @@ public class DatabaseRotationTest {
     }
 
     @ParameterizedTest
-    @ExtendWith(OutputCaptureExtension.class)
+    @CaptureServiceLogs
     @ValueSource(booleans = {true, false})
     public void keepsTransactionAndItsSessionUntilReturn(boolean reusable, @TempDir Path directory,
                                                          CapturedOutput output) throws Exception {
@@ -179,8 +179,12 @@ public class DatabaseRotationTest {
                         assertNull(rotation.lastIssued());
                         assertEquals(0, issued.get());
                         assertEquals("bootstrap-value", Files.readString(secret).strip());
+                        rotation.refresh();
+                        assertEquals(1, output.getAll().lines()
+                                .filter(line -> line.contains("OpenBao SecretID rotation failed")).count());
                         roleTtl.set(600);
                         rotation.refresh();
+                        assertThat(output.getAll()).contains("OpenBao SecretID rotation recovered after 2 failed attempts");
                         assertEquals("replacement-1", Files.readString(secret));
                         assertFalse(rotation.failed());
                         var firstLifetime = rotation.lastIssued();

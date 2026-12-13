@@ -28,10 +28,14 @@ public final class SecretIdRotation {
     private final RotatingDataSource database;
     private final OpenBaoSessions sessions;
     private Instant nextRefresh = Instant.MIN;
-    @Getter(AccessLevel.PACKAGE) private volatile boolean failed;
+    private volatile @Nullable FailureWindow failures;
     @Getter(AccessLevel.PACKAGE) private volatile @Nullable Lifetime lastIssued;
 
     record Lifetime(Instant warningAt, Instant expiresAt) {}
+
+    boolean failed() {
+        return failures != null;
+    }
 
     @Scheduled(fixedDelayString = "${kurumi.rotation.poll-interval:5s}")
     public synchronized void refresh() {
@@ -53,11 +57,14 @@ public final class SecretIdRotation {
             replace(file.toAbsolutePath(), secret);
             nextRefresh = deadline;
             lastIssued = new Lifetime(expiresAt.minus(ttl.dividedBy(4)), expiresAt);
-            failed = false;
+            if (failures != null) {
+                failures.recovered(sessions.clock().instant(), log, "OpenBao SecretID rotation");
+                failures = null;
+            }
             log.info("Rotated OpenBao SecretID, next refresh due at {}", deadline);
         } catch (IOException | RuntimeException failure) {
-            failed = true;
-            log.warn("OpenBao SecretID rotation failed ({}), retrying on next poll", failure.getClass().getSimpleName());
+            failures = FailureWindow.record(failures, sessions.clock().instant(), log, "OpenBao SecretID rotation",
+                    "Keeping the previous file and retrying on the next poll");
         }
     }
 
