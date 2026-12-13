@@ -140,6 +140,20 @@ its own private, writable directory and regular SecretID file. Mount the directo
 so atomic replacements are visible. A failed refresh preserves the previous
 file and retries on the next poll. Existing sessions continue independently.
 
+PostgreSQL and Redis use separate tokens but share AppRole login failure tracking
+within one running Kurumi instance. If OpenBao rejects a reusable SecretID login
+(HTTP 400, 401 or 403), both pools stop submitting that value. They recheck the
+file on refresh and retry with a different SecretID, whether issued by Kurumi
+or installed by an operator. Rewriting the same value or touching the file
+does not resume login. Network errors, throttling and server failures use a
+shared delay starting at five seconds and doubling up to one minute.
+
+Active sessions can still renew and rotate the SecretID. Existing connections
+remain subject to their lease limits. If rotation fails, check the role read
+and SecretID issuance permissions before provisioning a replacement. A process
+restart clears failure tracking, so avoid restart loops with a rejected file.
+Initial startup still requires a working credential for both pools.
+
 The runtime policy allows issuing credentials for this AppRole, so a compromised
 session could obtain another login. Keep role administration and discovery
 permissions with the operator. If the file expires while Kurumi is offline or
