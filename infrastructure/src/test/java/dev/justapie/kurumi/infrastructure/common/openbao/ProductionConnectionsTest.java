@@ -11,6 +11,7 @@ import com.nimbusds.jwt.SignedJWT;
 import dev.justapie.kurumi.application.token.ports.out.TokenSigner;
 import dev.justapie.kurumi.infrastructure.common.config.RedisConfiguration;
 import dev.justapie.kurumi.infrastructure.common.security.TokenSigning;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.security.Signature;
 import java.nio.file.Path;
 import java.sql.DriverManager;
@@ -25,6 +26,9 @@ import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509TrustManager;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
@@ -46,6 +50,11 @@ import static org.mockito.Mockito.*;
 public class ProductionConnectionsTest {
     @TestConfiguration(proxyBeanMethods = false)
     public static class SessionsFixture {
+        @Bean
+        public SimpleMeterRegistry registry() {
+            return new SimpleMeterRegistry();
+        }
+
         @Bean
         public CachedService cachedService() {
             return new CachedService();
@@ -103,7 +112,8 @@ public class ProductionConnectionsTest {
     }
 
     @Test
-    public void productionClientsUseOpenBaoAndRefreshOnSchedule(@TempDir Path directory) throws Exception {
+    @ExtendWith(OutputCaptureExtension.class)
+    public void productionClientsUseOpenBaoAndRefreshOnSchedule(@TempDir Path directory, CapturedOutput output) throws Exception {
         var vault = mock(VaultOperations.class);
         var lease = new VaultResponse();
         lease.setLeaseDuration(600);
@@ -152,6 +162,11 @@ public class ProductionConnectionsTest {
                     assertEquals("LEASED_USER", connection.getMetaData().getUserName());
                 }
                 verifyTransitToken(context.getBean(TokenSigner.class), context.getBean(JwtDecoder.class), vault);
+                var changes = output.getAll().lines().filter(line -> line.contains("Transit signing key version")).toList();
+                assertEquals(1, changes.size());
+                assertTrue(changes.getFirst().endsWith("Transit signing key version changed from 1 to 2"));
+                assertFalse(output.getAll().contains("custom-key"));
+                assertFalse(output.getAll().contains("こんにちは"));
                 var service = context.getBean(CachedService.class);
                 assertEquals(1, service.load("item"));
                 assertTrue(endpoint.values.containsKey("kurumi::example::item"));
@@ -164,6 +179,10 @@ public class ProductionConnectionsTest {
                 assertEquals(1, service.load("item"));
                 service.evict("item");
                 assertEquals(2, service.load("item"));
+                var metrics = context.getBean(SimpleMeterRegistry.class);
+                assertEquals(1, metrics.get("kurumi.cache.operation").tag("result", "hit").timer().count());
+                assertEquals(2, metrics.get("kurumi.cache.operation").tag("result", "miss").timer().count());
+                assertFalse(output.getAll().contains("kurumi::example::item"));
                 verify(config, times(1)).get("prod/resources");
                 verify(config, times(2)).get("prod/redis");
             }
