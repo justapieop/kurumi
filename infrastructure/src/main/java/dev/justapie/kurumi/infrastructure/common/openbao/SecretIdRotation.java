@@ -14,6 +14,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
+import org.jspecify.annotations.Nullable;
 import org.springframework.scheduling.annotation.Scheduled;
 
 @Slf4j
@@ -21,6 +22,18 @@ public final class SecretIdRotation {
     private final RotatingDataSource database;
     private final OpenBaoSessions sessions;
     private Instant nextRefresh = Instant.MIN;
+    private volatile boolean failed;
+    private volatile @Nullable Lifetime lastIssued;
+
+    record Lifetime(Instant warningAt, Instant expiresAt) {}
+
+    boolean failed() {
+        return failed;
+    }
+
+    @Nullable Lifetime lastIssued() {
+        return lastIssued;
+    }
 
     public SecretIdRotation(RotatingDataSource database, OpenBaoSessions sessions) {
         this.database = database;
@@ -38,14 +51,19 @@ public final class SecretIdRotation {
             var start = sessions.clock().instant();
             var data = database.withSession(this::issue);
             var secret = OpenBaoSessions.required(data, "secret_id");
-            var deadline = start.plus(lifetime(data).dividedBy(2));
+            var ttl = lifetime(data);
+            var deadline = start.plus(ttl.dividedBy(2));
+            var expiresAt = start.plus(ttl);
             if (!deadline.isAfter(sessions.clock().instant())) {
                 throw new IllegalStateException("Insufficient SecretID lifetime");
             }
             replace(file.toAbsolutePath(), secret);
             nextRefresh = deadline;
+            lastIssued = new Lifetime(expiresAt.minus(ttl.dividedBy(4)), expiresAt);
+            failed = false;
             log.info("Rotated OpenBao SecretID, next refresh due at {}", deadline);
         } catch (IOException | RuntimeException failure) {
+            failed = true;
             log.warn("OpenBao SecretID rotation failed ({}), retrying on next poll", failure.getClass().getSimpleName());
         }
     }
