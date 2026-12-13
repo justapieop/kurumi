@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpServer;
 import com.zaxxer.hikari.HikariConfig;
 import dev.justapie.kurumi.infrastructure.common.config.RedisConfiguration.RedisConnections;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -25,6 +26,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.health.contributor.HealthIndicator;
+import org.springframework.boot.health.contributor.Status;
 import org.springframework.core.io.DefaultResourceLoader;
 import org.springframework.web.client.RestClientResponseException;
 
@@ -110,11 +113,27 @@ class AppRoleRecoveryTest {
         }
     }
 
+    @Test
+    void wrappedLoginFailureOnlyClearsWhenThatPoolRecovers() throws IOException {
+        var wrapper = Files.writeString(directory.resolve("wrap"), "pg-wrapper");
+        var wrapped = new OpenBaoSessions(sessions.client(), "role", wrapper, sessions.clock(), null);
+        assertThrows(UncheckedIOException.class, () -> wrapped.login(redisWrapper));
+        wrapped.login().revoke();
+        assertTrue(wrapped.authenticationFailed());
+        Files.writeString(redisWrapper, "redis-wrapper");
+        wrapped.login(redisWrapper).revoke();
+        assertFalse(wrapped.authenticationFailed());
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {400, 401, 403})
     void onlyChangedContentResumesLogins(int status) throws Exception {
+        var health = new OpenBaoHealth().openBaoCredentials(sessions, mock(SecretIdRotation.class));
+        var auth = (HealthIndicator) health.getContributor("authentication");
         failureStatus = status;
         assertThrows(OpenBaoSessions.LoginDeferredException.class, () -> sessions.login(redisWrapper));
+        assertEquals(Status.DOWN, auth.health().getStatus());
+        assertTrue(auth.health().getDetails().isEmpty());
         now.set(Instant.EPOCH.plusSeconds(3600));
         Files.writeString(secret, "original\r\n");
         assertThrows(OpenBaoSessions.LoginDeferredException.class, () -> sessions.login());
@@ -122,6 +141,7 @@ class AppRoleRecoveryTest {
         var replacement = Files.writeString(directory.resolve("next"), "replacement");
         Files.move(replacement, secret, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         sessions.login().revoke();
+        assertEquals(Status.UP, auth.health().getStatus());
         sessions.login(redisWrapper).revoke();
         assertEquals(3, attempts.get());
     }
@@ -132,6 +152,7 @@ class AppRoleRecoveryTest {
         failureStatus = status;
         for (int delay : new int[]{5, 10, 20, 40, 60, 60}) {
             assertThrows(RestClientResponseException.class, () -> sessions.login());
+            assertTrue(sessions.authenticationFailed());
             now.updateAndGet(time -> time.plusSeconds(delay - 1));
             assertThrows(OpenBaoSessions.LoginDeferredException.class, () -> sessions.login(redisWrapper));
             now.updateAndGet(time -> time.plusSeconds(1));
@@ -139,6 +160,7 @@ class AppRoleRecoveryTest {
         assertEquals(6, attempts.get());
         failureStatus = 0;
         sessions.login(redisWrapper).revoke();
+        assertFalse(sessions.authenticationFailed());
         failureStatus = status;
         assertThrows(RestClientResponseException.class, () -> sessions.login());
         now.updateAndGet(time -> time.plusSeconds(5));
@@ -152,6 +174,7 @@ class AppRoleRecoveryTest {
         int status = 200;
         String json;
         switch (exchange.getRequestURI().getPath()) {
+            case "/v1/sys/wrapping/unwrap" -> json = "{\"data\":{\"secret_id\":\"unwrapped\"}}";
             case "/v1/auth/approle/login" -> {
                 int id = attempts.incrementAndGet();
                 if (failureStatus != 0 && !body.contains("replacement")) {

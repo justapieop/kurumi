@@ -165,25 +165,39 @@ public class DatabaseRotationTest {
                     first.setAutoCommit(false);
                     ongoing.executeUpdate("insert into events values (1)");
                     var rotation = new SecretIdRotation(source, sessions);
+                    var checks = new OpenBaoHealth().openBaoCredentials(sessions, rotation);
                     rotation.refresh();
                     if (reusable) {
+                        assertTrue(rotation.failed());
+                        assertNull(rotation.lastIssued());
                         assertEquals(0, issued.get());
                         assertEquals("bootstrap-value", Files.readString(secret).strip());
                         roleTtl.set(600);
                         rotation.refresh();
                         assertEquals("replacement-1", Files.readString(secret));
+                        assertFalse(rotation.failed());
+                        var firstLifetime = rotation.lastIssued();
+                        assertEquals(Instant.EPOCH.plusSeconds(45), firstLifetime.warningAt());
+                        assertEquals(Instant.EPOCH.plusSeconds(60), firstLifetime.expiresAt());
                         now.set(Instant.EPOCH.plusSeconds(29));
                         rotation.refresh();
                         assertEquals(1, issued.get());
                         now.set(Instant.EPOCH.plusSeconds(30));
                         rotation.refresh();
                         assertEquals(2, issued.get());
+                        assertTrue(rotation.failed());
+                        assertEquals(firstLifetime, rotation.lastIssued());
                         assertEquals("replacement-1", Files.readString(secret));
                         rotation.refresh();
+                        assertFalse(rotation.failed());
+                        assertEquals(Instant.EPOCH.plusSeconds(90), rotation.lastIssued().expiresAt());
                         assertEquals("replacement-3", Files.readString(secret));
                         expectedSecret.set("replacement-3");
                         assertEquals(1, loginCount.get());
                     } else {
+                        assertNotNull(checks.getContributor("authentication"));
+                        assertNull(checks.getContributor("secretIdRotation"));
+                        assertNull(checks.getContributor("secretIdExpiration"));
                         assertEquals(0, issued.get());
                         assertFalse(Files.exists(secret));
                     }
