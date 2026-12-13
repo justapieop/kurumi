@@ -41,9 +41,11 @@ public final class RotatingRedisConnectionFactory implements RedisConnectionFact
     private final Function<VaultOperations, String> role;
     private final Clock clock;
     private Generation current;
+    private long generationNumber;
 
     @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     private static final class Generation {
+        private final String name;
         private final JedisConnectionFactory factory;
         private final OpenBaoSessions.Session session;
         private final Instant rotateAt;
@@ -58,6 +60,7 @@ public final class RotatingRedisConnectionFactory implements RedisConnectionFact
         this.role = role;
         this.clock = clock;
         this.current = prepare();
+        log.info("Redis client {} is active. Lease rotation due at {}", current.name, current.rotateAt);
     }
 
     private Generation prepare() {
@@ -81,7 +84,8 @@ public final class RotatingRedisConnectionFactory implements RedisConnectionFact
             var leaseEnd = issued.plusSeconds(secret.getLeaseDuration());
             var rotateAt = issued.plus(Duration.between(issued, leaseEnd).dividedBy(2));
             if (!rotateAt.isAfter(clock.instant()) || !session.expires().isAfter(clock.instant())) throw new IllegalStateException("Insufficient Redis lease lifetime");
-            return new Generation(candidate, session, rotateAt);
+            generationNumber++;
+            return new Generation("Jedis-" + generationNumber, candidate, session, rotateAt);
         } catch (RuntimeException failure) {
             dispose(candidate, session);
             throw failure;
@@ -138,24 +142,31 @@ public final class RotatingRedisConnectionFactory implements RedisConnectionFact
     @Scheduled(fixedDelayString = "${kurumi.rotation.poll-interval:5s}")
     public synchronized void refresh() {
         if (current == null) return;
-        if (current.session.needsReplacement(clock.instant()) || !clock.instant().isBefore(current.rotateAt)) {
+        boolean replaceSession = current.session.needsReplacement(clock.instant());
+        if (replaceSession || !clock.instant().isBefore(current.rotateAt)) {
+            var previous = current;
             try {
+                log.debug("Preparing Redis replacement for {}", previous.name);
                 var replacement = prepare();
                 synchronized (routing) {
-                    retired.add(current);
+                    retired.add(previous);
                     current = replacement;
                 }
-                log.info("Switched to a verified Redis credential");
+                log.info("Redis credentials rotated ({}). New connections use {}. Retiring {} after current work finishes",
+                        replaceSession ? "OpenBao session replacement" : "lease midpoint", replacement.name, previous.name);
+                log.debug("Redis client {} lease rotation due at {}", replacement.name, replacement.rotateAt);
             } catch (OpenBaoSessions.LoginDeferredException deferred) {
-                log.debug("Redis pool retained while AppRole login is deferred");
+                log.debug("Redis client {} retained while AppRole login is deferred", previous.name);
             } catch (RuntimeException failure) {
-                log.warn("Redis credential refresh failed ({}), retaining current pool", failure.getClass().getSimpleName());
+                log.warn("Redis credential rotation failed ({}). Client {} remains active",
+                        failure.getClass().getSimpleName(), previous.name);
             }
         }
         retired.removeIf(generation -> {
             synchronized (routing) {
                 if (generation.borrowers != 0) return false;
             }
+            log.info("Closing retired Redis client {} after credential rotation. All connections returned", generation.name);
             dispose(generation.factory, generation.session);
             return true;
         });
@@ -165,7 +176,7 @@ public final class RotatingRedisConnectionFactory implements RedisConnectionFact
         try {
             if (factory != null) factory.destroy();
         } catch (RuntimeException failure) {
-            log.warn("Could not close retired Jedis pool ({})", failure.getClass().getSimpleName());
+            log.warn("Could not close Redis client ({})", failure.getClass().getSimpleName());
         }
         try {
             session.revoke();
@@ -201,7 +212,10 @@ public final class RotatingRedisConnectionFactory implements RedisConnectionFact
             retired.add(current);
             current = null;
         }
-        retired.forEach(generation -> dispose(generation.factory, generation.session));
+        retired.forEach(generation -> {
+            log.info("Closing Redis client {} during connection factory shutdown", generation.name);
+            dispose(generation.factory, generation.session);
+        });
         retired.clear();
     }
 }

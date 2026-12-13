@@ -11,15 +11,21 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.vault.core.VaultOperations;
 import org.springframework.vault.support.VaultResponse;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 public class RedisRotationTest {
     @Test
-    public void keepsInFlightCommandUntilItsLeaseCanBeRevokedAndRoutesNewBorrowsToVerifiedLease() throws Exception {
+    @ExtendWith(OutputCaptureExtension.class)
+    public void keepsInFlightCommandUntilItsLeaseCanBeRevokedAndRoutesNewBorrowsToVerifiedLease(
+            CapturedOutput output) throws Exception {
         var original = mock(VaultOperations.class);
         var invalid = mock(VaultOperations.class);
         var replacement = mock(VaultOperations.class);
@@ -67,6 +73,8 @@ public class RedisRotationTest {
                     time.updateAndGet(now -> now.plusSeconds(10));
                     client.refresh();
                     verify(invalid).write("auth/token/revoke-self", Map.of());
+                    assertThat(output.getAll()).contains("Client Jedis-1 remains active")
+                            .doesNotContain("Redis credentials rotated");
                     try (var fresh = client.getConnection()) {
                         assertEquals("PONG", fresh.ping());
                     }
@@ -78,6 +86,8 @@ public class RedisRotationTest {
                     }
                     assertEquals("kurumi-new", redis.lastAuthenticated.get());
                     verify(original, never()).write(eq("auth/token/revoke-self"), anyMap());
+                    assertThat(output.getAll()).contains("New connections use Jedis-2. Retiring Jedis-1")
+                            .doesNotContain("Closing retired Redis client Jedis-1");
                 } finally {
                     redis.release.countDown();
                 }
@@ -88,6 +98,10 @@ public class RedisRotationTest {
                 verify(replacement, never()).write(eq("auth/token/revoke-self"), anyMap());
             }
             verify(replacement).write("auth/token/revoke-self", Map.of());
+            assertThat(output.getAll()).containsSubsequence("Redis credentials rotated (lease midpoint)",
+                    "Closing retired Redis client Jedis-1 after credential rotation",
+                    "Closing Redis client Jedis-2 during connection factory shutdown")
+                    .doesNotContain("kurumi-old", "kurumi-new", "incorrect");
         }
     }
 
