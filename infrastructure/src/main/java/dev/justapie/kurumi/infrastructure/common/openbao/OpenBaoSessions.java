@@ -11,6 +11,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.Accessors;
@@ -38,6 +40,7 @@ public final class OpenBaoSessions {
     @Getter private final Clock clock;
     @Getter private final @Nullable Path secretFile;
     private @Nullable LoginFailure failure;
+    private final Set<Path> failedLogins = ConcurrentHashMap.newKeySet();
 
     private record LoginFailure(byte[] fingerprint, Instant retryAt, int delaySeconds) {}
 
@@ -51,8 +54,31 @@ public final class OpenBaoSessions {
         return login(wrapperFile);
     }
 
+    boolean authenticationFailed() {
+        return !failedLogins.isEmpty();
+    }
+
     public Session login(Path wrappingTokenFile) {
-        if (secretFile != null) return loginWithSecretId(secretFile);
+        if (secretFile == null) return trackedLogin(wrappingTokenFile);
+        // Publish the outcome before the next pool can attempt the shared SecretID.
+        synchronized (this) {
+            return trackedLogin(secretFile);
+        }
+    }
+
+    private Session trackedLogin(Path file) {
+        // A successful wrapped login for one pool must not clear the other pool's failure.
+        try {
+            var session = secretFile == null ? loginWrapped(file) : loginWithSecretId(file);
+            failedLogins.remove(file);
+            return session;
+        } catch (RuntimeException ex) {
+            failedLogins.add(file);
+            throw ex;
+        }
+    }
+
+    private Session loginWrapped(Path wrappingTokenFile) {
         var options = AppRoleAuthenticationOptions.builder()
                 .roleId(AppRoleAuthenticationOptions.RoleId.provided(role))
                 .secretId(AppRoleAuthenticationOptions.SecretId.wrapped(VaultToken.of(read(wrappingTokenFile)))).build();
@@ -76,7 +102,7 @@ public final class OpenBaoSessions {
 
     // Both pools share this bean. Read inside the lock so a waiting pool sees any replacement
     // and cannot race the first pool's rejection. Existing sessions never take this lock.
-    private synchronized Session loginWithSecretId(Path file) {
+    private Session loginWithSecretId(Path file) {
         String secretId = read(file);
         byte[] fingerprint = fingerprint(secretId);
         var previous = failure;
