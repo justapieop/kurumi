@@ -1,6 +1,9 @@
 package dev.justapie.kurumi.infrastructure.common.config;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Metrics;
 import java.time.Duration;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.annotation.EnableCaching;
 import org.springframework.context.annotation.Bean;
@@ -64,10 +67,11 @@ public class RedisConfiguration {
     }
 
     @Bean
-    public RedisCacheManager cacheManager(RedisConnectionFactory factory,
+    public RedisCacheManager cacheManager(RedisConnectionFactory factory, ObjectProvider<MeterRegistry> registries,
             @Value("${spring.cache.redis.time-to-live:10m}") Duration ttl) {
         var writer = RedisCacheWriter.nonLockingRedisCacheWriter(factory, BatchStrategies.scan(512));
         var defaults = RedisCacheConfiguration.defaultCacheConfig().prefixCacheNameWith("kurumi::").entryTtl(ttl);
-        return RedisCacheManager.builder(writer).cacheDefaults(defaults).build();
+        var metrics = new RedisCacheMetrics(registries.getIfAvailable(() -> Metrics.globalRegistry));
+        return RedisCacheManager.builder(metrics.observe(writer)).cacheDefaults(defaults).build();
     }
 }
