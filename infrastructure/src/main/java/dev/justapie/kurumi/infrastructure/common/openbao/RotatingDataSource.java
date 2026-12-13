@@ -130,6 +130,8 @@ public final class RotatingDataSource extends AbstractDataSource implements Auto
                 }
                 log.info("Switched to a verified PostgreSQL credential");
             }
+        } catch (OpenBaoSessions.LoginDeferredException deferred) {
+            log.debug("PostgreSQL pool retained while AppRole login is deferred");
         } catch (SQLException | RuntimeException ex) {
             log.warn("PostgreSQL credential refresh failed ({}), retaining current pool", ex.getClass().getSimpleName());
         }

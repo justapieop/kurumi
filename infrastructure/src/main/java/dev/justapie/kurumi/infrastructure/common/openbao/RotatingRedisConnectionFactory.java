@@ -149,6 +149,8 @@ public final class RotatingRedisConnectionFactory implements RedisConnectionFact
                     current = replacement;
                 }
                 log.info("Switched to a verified Redis credential");
+            } catch (OpenBaoSessions.LoginDeferredException deferred) {
+                log.debug("Redis pool retained while AppRole login is deferred");
             } catch (RuntimeException failure) {
                 log.warn("Redis credential refresh failed ({}), retaining current pool", failure.getClass().getSimpleName());
             }

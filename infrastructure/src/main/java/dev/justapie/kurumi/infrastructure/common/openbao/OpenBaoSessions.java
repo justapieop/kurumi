@@ -2,12 +2,19 @@ package dev.justapie.kurumi.infrastructure.common.openbao;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
+import lombok.Getter;
+import lombok.RequiredArgsConstructor;
+import lombok.experimental.Accessors;
+import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.LoggerFactory;
 import org.springframework.vault.authentication.AppRoleAuthentication;
@@ -18,33 +25,94 @@ import org.springframework.vault.core.VaultOperations;
 import org.springframework.vault.core.VaultTemplate;
 import org.springframework.vault.support.VaultResponse;
 import org.springframework.vault.support.VaultToken;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 
-public record OpenBaoSessions(RestTemplateBuilder client, String role, Path wrapperFile, Clock clock, @Nullable Path secretFile) {
+@Slf4j
+@RequiredArgsConstructor
+@Accessors(fluent = true)
+public final class OpenBaoSessions {
+    @Getter private final RestTemplateBuilder client;
+    private final String role;
+    private final Path wrapperFile;
+    @Getter private final Clock clock;
+    @Getter private final @Nullable Path secretFile;
+    private @Nullable LoginFailure failure;
+
+    private record LoginFailure(byte[] fingerprint, Instant retryAt, int delaySeconds) {}
+
+    static final class LoginDeferredException extends IllegalStateException {
+        private LoginDeferredException(String message) {
+            super(message);
+        }
+    }
+
     public Session login() {
         return login(wrapperFile);
     }
 
     public Session login(Path wrappingTokenFile) {
+        if (secretFile != null) return loginWithSecretId(secretFile);
+        var options = AppRoleAuthenticationOptions.builder()
+                .roleId(AppRoleAuthenticationOptions.RoleId.provided(role))
+                .secretId(AppRoleAuthenticationOptions.SecretId.wrapped(VaultToken.of(read(wrappingTokenFile)))).build();
+        Instant start = clock.instant();
+        var token = new AppRoleAuthentication(options, client.build()).login();
+        if (!(token instanceof LoginToken login) || !login.getLeaseDuration().isPositive() || login.isBatchToken()) {
+            throw new IllegalStateException("Expected an AppRole service token with a positive TTL");
+        }
+        return new Session(new VaultTemplate(client, () -> token), start, login.getLeaseDuration(), login.isRenewable());
+    }
+
+    private static String read(Path file) {
         try {
-            String value = Files.readString(secretFile == null ? wrappingTokenFile : secretFile).strip();
+            String value = Files.readString(file).strip();
             if (value.isBlank()) throw new IllegalStateException("Empty OpenBao login file");
-            if (secretFile != null) return loginWithSecretId(value);
-            var options = AppRoleAuthenticationOptions.builder()
-                    .roleId(AppRoleAuthenticationOptions.RoleId.provided(role))
-                    .secretId(AppRoleAuthenticationOptions.SecretId.wrapped(VaultToken.of(value))).build();
-            Instant start = clock.instant();
-            var token = new AppRoleAuthentication(options, client.build()).login();
-            if (!(token instanceof LoginToken login) || !login.getLeaseDuration().isPositive() || login.isBatchToken()) {
-                throw new IllegalStateException("Expected an AppRole service token with a positive TTL");
-            }
-            return new Session(new VaultTemplate(client, () -> token), start, login.getLeaseDuration(), login.isRenewable());
+            return value;
         } catch (IOException ex) {
             throw new UncheckedIOException("Cannot read OpenBao login file", ex);
         }
     }
 
+    // Both pools share this bean. Read inside the lock so a waiting pool sees any replacement
+    // and cannot race the first pool's rejection. Existing sessions never take this lock.
+    private synchronized Session loginWithSecretId(Path file) {
+        String secretId = read(file);
+        byte[] fingerprint = fingerprint(secretId);
+        var previous = failure;
+        if (previous != null && !MessageDigest.isEqual(previous.fingerprint(), fingerprint)) previous = null;
+        if (previous != null && clock.instant().isBefore(previous.retryAt())) {
+            throw new LoginDeferredException("OpenBao login deferred for the current SecretID");
+        }
+        try {
+            var session = authenticate(secretId);
+            if (failure != null) log.info("OpenBao AppRole login recovered");
+            failure = null;
+            return session;
+        } catch (RestClientException ex) {
+            int status = ex instanceof RestClientResponseException response ? response.getStatusCode().value() : 0;
+            if (status == 400 || status == 401 || status == 403) {
+                failure = new LoginFailure(fingerprint, Instant.MAX, 0);
+                log.warn("OpenBao AppRole login rejected (HTTP {}), waiting for a different SecretID", status);
+                throw new LoginDeferredException("OpenBao rejected AppRole login, replace the SecretID file");
+            }
+            int delay = previous == null ? 5 : Math.min(60, previous.delaySeconds() * 2);
+            failure = new LoginFailure(fingerprint, clock.instant().plusSeconds(delay), delay);
+            log.warn("OpenBao AppRole login failed ({}), retrying in {}s", ex.getClass().getSimpleName(), delay);
+            throw ex;
+        }
+    }
+
+    private static byte[] fingerprint(String secretId) {
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(secretId.getBytes(StandardCharsets.UTF_8));
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
     // Spring Vault's LoginToken discards the login metadata needed for SecretID rotation.
-    private Session loginWithSecretId(String secretId) {
+    private Session authenticate(String secretId) {
         Instant start = clock.instant();
         var response = client.build().postForObject("auth/approle/login",
                 Map.of("role_id", role, "secret_id", secretId), VaultResponse.class);
