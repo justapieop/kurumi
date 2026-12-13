@@ -326,16 +326,34 @@ messages. For a JSON log collector, Spring Boot supports
 outside Kurumi's `.env` allowlist. Keep HTTP bodies, SQL parameters, cache
 contents and credential values out of logs.
 
-### Other logging options
+### Service logging and cache metrics
 
-These proposed signals would complement the pool lifecycle logs.
+The default console format includes the environment beside the log level.
+For mixed profiles, `prod` takes precedence over `test`, followed by `dev`.
 
-| Area | Suggested signal | Where to add it |
+| Profile | Kurumi log level | What to expect |
 | --- | --- | --- |
-| AppRole and SecretID | Warn once when refresh starts failing, then summarize attempts and elapsed time on recovery | `OpenBaoSessions` and `SecretIdRotation` |
-| Transit | Log a change in signing key version after validating the new public key set. Omit JWTs, claims and key material | `TransitPublicKeys` |
-| Authorization | Record the use case and denial category in a restricted audit log. Omit arguments and principals | `UseCaseAuthorization` |
-| Spring Cache | Track hit rate and latency with aggregate metrics. Log backend failures without cache keys or values | `RedisConfiguration` |
+| `dev` | DEBUG | Authorization decisions and cache operation outcomes. Local credentials and keys stay out of these events. |
+| `test` | WARN | Warnings and errors only. Tests that verify INFO messages enable them temporarily. |
+| `prod` | INFO | Pool handoffs, OpenBao failures and recoveries, signing version changes, access denials and cache errors. |
+
+An OpenBao login, session renewal or SecretID rotation failure produces one warning
+per outage. Recovery reports the number of failed attempts and elapsed milliseconds.
+Polls skipped during login backoff do not count. Transit logs only the previous
+and new version numbers after validating the public keys.
+
+Route the dedicated `kurumi.audit.authorization` logger to a restricted destination
+in your log collector. By default these events share the application console.
+Denials contain the use case, method and reason category. They omit the caller,
+arguments, required permissions and tokens.
+
+The Micrometer timer `kurumi.cache.operation` records synchronous Redis cache
+operations. Tags are limited to `operation` (get, put, evict, clear) and `result`
+(hit, miss, success, error, loader_error). Calculate the hit rate from get counts
+as hits divided by hits plus misses. A synchronized cache load includes loader
+time. Backend errors propagate to the caller after a warning with the operation
+name. Cache names, keys, values and exception messages are excluded. Metrics go
+to the configured registry. Only health is exposed through Actuator HTTP.
 
 ## Token signing and verification
 
