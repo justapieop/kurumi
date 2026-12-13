@@ -67,3 +67,20 @@ spring:
     redis:
       username: ${REDIS_USERNAME:}
       password: ${REDIS_PASSWORD:}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: prod
+
+management:
+  endpoint:
+    health:
+      group:
+        openbao:
+          include: openBaoCredentials
+          show-components: always
+          show-details: never
+          status:
+            order: down,out-of-service,expiring,up,unknown
