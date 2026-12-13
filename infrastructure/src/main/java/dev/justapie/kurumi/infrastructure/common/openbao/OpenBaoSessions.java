@@ -13,12 +13,12 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.Accessors;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
-import org.slf4j.LoggerFactory;
 import org.springframework.vault.authentication.AppRoleAuthentication;
 import org.springframework.vault.authentication.AppRoleAuthenticationOptions;
 import org.springframework.vault.authentication.LoginToken;
@@ -155,10 +155,12 @@ public final class OpenBaoSessions {
     }
 
     // Owned by one pool generation. Only its synchronized refresh loop mutates the deadlines.
+    @Slf4j
+    @Accessors(fluent = true)
     public static final class Session {
-        private final VaultOperations vault;
-        private final @Nullable String roleName;
-        private Instant expires;
+        @Getter(AccessLevel.PROTECTED) private final VaultOperations vault;
+        @Getter(AccessLevel.PACKAGE) private final @Nullable String roleName;
+        @Getter private Instant expires;
         private Instant renewAt;
         private Instant retryUntil;
         private boolean renewable;
@@ -173,23 +175,11 @@ public final class OpenBaoSessions {
             schedule(issued, ttl, renewable);
         }
 
-        @Nullable String roleName() {
-            return roleName;
-        }
-
         private void schedule(Instant issued, Duration ttl, boolean renewable) {
             this.renewable = renewable;
             expires = issued.plus(ttl);
             renewAt = issued.plus(ttl.dividedBy(2));
             retryUntil = expires.minus(ttl.dividedBy(4));
-        }
-
-        protected VaultOperations vault() {
-            return vault;
-        }
-
-        public Instant expires() {
-            return expires;
         }
 
         public boolean needsReplacement(Instant now) {
@@ -210,8 +200,7 @@ public final class OpenBaoSessions {
                 schedule(now, duration, Boolean.TRUE.equals(auth.get("renewable")));
                 return false;
             } catch (RuntimeException failure) {
-                LoggerFactory.getLogger(Session.class).warn("OpenBao session renewal failed ({})",
-                        failure.getClass().getSimpleName());
+                log.warn("OpenBao session renewal failed ({})", failure.getClass().getSimpleName());
                 return !now.isBefore(retryUntil);
             }
         }

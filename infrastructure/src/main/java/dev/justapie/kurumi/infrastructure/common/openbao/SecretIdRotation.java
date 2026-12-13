@@ -13,32 +13,25 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.RequiredArgsConstructor;
+import lombok.experimental.Accessors;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 import org.springframework.scheduling.annotation.Scheduled;
 
 @Slf4j
+@RequiredArgsConstructor
+@Accessors(fluent = true)
 public final class SecretIdRotation {
     private final RotatingDataSource database;
     private final OpenBaoSessions sessions;
     private Instant nextRefresh = Instant.MIN;
-    private volatile boolean failed;
-    private volatile @Nullable Lifetime lastIssued;
+    @Getter(AccessLevel.PACKAGE) private volatile boolean failed;
+    @Getter(AccessLevel.PACKAGE) private volatile @Nullable Lifetime lastIssued;
 
     record Lifetime(Instant warningAt, Instant expiresAt) {}
-
-    boolean failed() {
-        return failed;
-    }
-
-    @Nullable Lifetime lastIssued() {
-        return lastIssued;
-    }
-
-    public SecretIdRotation(RotatingDataSource database, OpenBaoSessions sessions) {
-        this.database = database;
-        this.sessions = sessions;
-    }
 
     @Scheduled(fixedDelayString = "${kurumi.rotation.poll-interval:5s}")
     public synchronized void refresh() {
