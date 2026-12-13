@@ -19,14 +19,18 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.core.io.DefaultResourceLoader;
 import org.springframework.vault.core.VaultOperations;
 import org.springframework.vault.support.VaultResponse;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -80,8 +84,10 @@ public class DatabaseRotationTest {
     }
 
     @ParameterizedTest
+    @ExtendWith(OutputCaptureExtension.class)
     @ValueSource(booleans = {true, false})
-    public void keepsTransactionAndItsSessionUntilReturn(boolean reusable, @TempDir Path directory) throws Exception {
+    public void keepsTransactionAndItsSessionUntilReturn(boolean reusable, @TempDir Path directory,
+                                                         CapturedOutput output) throws Exception {
         var wrapper = directory.resolve("wrap-token");
         var secret = directory.resolve("secret-id");
         if (reusable) Files.writeString(secret, "bootstrap-value\n");
@@ -155,6 +161,7 @@ public class DatabaseRotationTest {
             }
             try (var source = new RotatingDataSource(sessions::login, vault -> {
                 var pool = new HikariConfig();
+                pool.setPoolName("test-pg");
                 pool.setJdbcUrl(OpenBaoResources.url(vault, "prod/postgres", "DB_URL", url));
                 pool.setMaximumPoolSize(2);
                 pool.setMinimumIdle(0);
@@ -215,6 +222,8 @@ public class DatabaseRotationTest {
                     } else Files.writeString(wrapper, "wrap-2");
                     source.refresh(); // user2 is deliberately absent in the database.
                     assertEquals(List.of("session-2"), revoked);
+                    assertThat(output.getAll()).contains("Pool test-pg#1 remains active")
+                            .doesNotContain("PostgreSQL credentials rotated");
                     try (var stillOld = source.getConnection()) {
                         assertEquals("USER1", stillOld.getMetaData().getUserName());
                     }
@@ -224,6 +233,8 @@ public class DatabaseRotationTest {
                         assertEquals("USER3", fresh.getMetaData().getUserName());
                     }
                     assertFalse(revoked.contains("session-1"));
+                    assertThat(output.getAll()).contains("New connections use test-pg#2. Retiring test-pg#1")
+                            .doesNotContain("Closing retired PostgreSQL pool test-pg#1");
                     ongoing.executeUpdate("insert into events values (2)");
                     first.commit();
                 }
@@ -235,6 +246,11 @@ public class DatabaseRotationTest {
                 }
             }
             assertTrue(revoked.contains("session-3"));
+            assertThat(output.getAll()).containsSubsequence(
+                    "PostgreSQL credentials rotated (" + (reusable ? "lease midpoint" : "OpenBao session replacement") + ")",
+                    "Closing retired PostgreSQL pool test-pg#1 after credential rotation",
+                    "test-pg - Shutdown initiated", "Closing PostgreSQL pool test-pg#2 during data source shutdown")
+                    .doesNotContain("bootstrap-value", "replacement-3", "session-1");
             if (reusable) {
                 // Fresh application state and the Redis login path need no wrapper.
                 configured.login(directory.resolve("missing-redis-wrapper")).revoke();
