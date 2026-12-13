@@ -13,6 +13,8 @@ import java.util.Objects;
 import java.util.function.Supplier;
 import java.util.function.Function;
 
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.vault.core.VaultOperations;
 import org.springframework.jdbc.datasource.AbstractDataSource;
@@ -28,17 +30,12 @@ public final class RotatingDataSource extends AbstractDataSource implements Auto
     private final Clock clock;
     private volatile Generation current;
 
+    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     private static final class Generation {
         private final HikariDataSource pool;
         private final OpenBaoSessions.Session session;
         private final Instant rotateAt;
         private int activeAcquisitions;
-
-        private Generation(HikariDataSource pool, OpenBaoSessions.Session session, Instant rotateAt) {
-            this.pool = pool;
-            this.session = session;
-            this.rotateAt = rotateAt;
-        }
     }
 
     public RotatingDataSource(Supplier<OpenBaoSessions.Session> login, Function<VaultOperations, HikariConfig> poolConfig,

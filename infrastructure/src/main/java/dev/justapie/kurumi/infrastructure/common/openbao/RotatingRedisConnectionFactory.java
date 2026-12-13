@@ -10,6 +10,8 @@ import java.util.function.Function;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.aopalliance.intercept.MethodInterceptor;
 import org.springframework.aop.framework.ProxyFactory;
@@ -40,17 +42,12 @@ public final class RotatingRedisConnectionFactory implements RedisConnectionFact
     private final Clock clock;
     private Generation current;
 
+    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
     private static final class Generation {
         private final JedisConnectionFactory factory;
         private final OpenBaoSessions.Session session;
         private final Instant rotateAt;
         private int borrowers;
-
-        private Generation(JedisConnectionFactory factory, OpenBaoSessions.Session session, Instant rotateAt) {
-            this.factory = factory;
-            this.session = session;
-            this.rotateAt = rotateAt;
-        }
     }
 
     public RotatingRedisConnectionFactory(Supplier<OpenBaoSessions.Session> login,
