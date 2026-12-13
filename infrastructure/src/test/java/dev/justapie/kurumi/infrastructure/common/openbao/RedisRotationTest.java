@@ -1,5 +1,7 @@
 package dev.justapie.kurumi.infrastructure.common.openbao;
 
+import dev.justapie.kurumi.infrastructure.common.CaptureServiceLogs;
+
 import dev.justapie.kurumi.infrastructure.common.config.RedisConfiguration.RedisConnections;
 import java.io.*;
 import java.net.*;
@@ -11,9 +13,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.system.CapturedOutput;
-import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.vault.core.VaultOperations;
 import org.springframework.vault.support.VaultResponse;
 
@@ -23,7 +23,7 @@ import static org.mockito.Mockito.*;
 
 public class RedisRotationTest {
     @Test
-    @ExtendWith(OutputCaptureExtension.class)
+    @CaptureServiceLogs
     public void keepsInFlightCommandUntilItsLeaseCanBeRevokedAndRoutesNewBorrowsToVerifiedLease(
             CapturedOutput output) throws Exception {
         var original = mock(VaultOperations.class);

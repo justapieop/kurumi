@@ -33,6 +33,20 @@ server:
   port: ${PORT:8080}
   shutdown: graceful
 
+logging:
+  level:
+    com.zaxxer.hikari.pool.HikariPool: WARN
+    com.zaxxer.hikari.HikariConfig: WARN
+    org.springframework.cache.interceptor: WARN
+    org.springframework.web.client: WARN
+    org.springframework.vault: WARN
+    org.apache.hc.client5.http.wire: "OFF"
+    org.apache.hc.client5.http.headers: "OFF"
+    org.hibernate.SQL: "OFF"
+    org.hibernate.orm.connections.pooling: WARN
+    org.hibernate.orm.jdbc.bind: "OFF"
+    org.hibernate.orm.jdbc.extract: "OFF"
+
 management:
   endpoints:
     web:
@@ -72,7 +86,39 @@ spring:
 spring:
   config:
     activate:
+      on-profile: "dev & !test & !prod"
+logging:
+  pattern:
+    level: "%5p [dev]"
+  level:
+    dev.justapie.kurumi: DEBUG
+    kurumi.audit.authorization: DEBUG
+
+---
+spring:
+  config:
+    activate:
+      on-profile: "test & !prod"
+logging:
+  pattern:
+    level: "%5p [test]"
+  level:
+    root: WARN
+    dev.justapie.kurumi: WARN
+    kurumi.audit.authorization: WARN
+
+---
+spring:
+  config:
+    activate:
       on-profile: prod
+
+logging:
+  pattern:
+    level: "%5p [prod]"
+  level:
+    dev.justapie.kurumi: INFO
+    kurumi.audit.authorization: INFO
 
 management:
   endpoint:
