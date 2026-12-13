@@ -281,7 +281,7 @@ role at `database/roles/kurumi-redis` and grant the AppRole `read` on
 `database/creds/kurumi-redis`. Each Jedis pool uses
 its own Redis lease and OpenBao service token. Kurumi starts replacing the pool halfway
 through the Redis lease lifetime, validates the replacement with an authenticated PING,
-and sends new borrows to the replacement. It closes the old pool and revokes its token
+and sends new borrows to the replacement. It destroys the old factory and revokes its token
 after checked-out connections return. Size both TTLs to cover the longest Redis operation,
 the polling interval, and retries before expiry. The default refresh interval for both
 backends is five seconds, configurable with `kurumi.rotation.poll-interval`.
@@ -292,6 +292,50 @@ and a ten-minute default TTL, configurable with `spring.cache.redis.time-to-live
 Cached values use Spring Data Redis's default Java serialization and must be serializable.
 Grant the Redis ACL user access to the cache key prefix and commands used by the application,
 including PING for the rotation probe and SCAN/DEL for whole-cache eviction.
+
+## Reading credential rotation logs
+
+In production, look for these INFO messages around a scheduled rotation.
+The PostgreSQL and Redis schedulers run independently, so their lines may interleave.
+
+```text
+PostgreSQL credentials rotated (lease midpoint). New connections use HikariPool-4. Retiring HikariPool-3 after current work finishes
+Closing retired PostgreSQL pool HikariPool-3 after credential rotation. All connections returned
+HikariPool-3 - Shutdown initiated...
+HikariPool-3 - Shutdown completed.
+Redis credentials rotated (lease midpoint). New connections use Jedis-4. Retiring Jedis-3 after current work finishes
+Closing retired Redis client Jedis-3 after credential rotation. All connections returned
+```
+
+The handoff follows a successful database connection check or Redis PING. The
+closing line can appear later while existing work finishes. Hikari's shutdown
+lines refer to the named pool. If you configured a fixed Hikari name, Kurumi
+adds a sequence such as `#2` to its own messages. `Jedis-N` identifies a verified
+Redis connection factory within this process. These labels are independent.
+
+An OpenBao session replacement can also trigger a handoff before the lease
+midpoint. A failed replacement logs a WARN identifying the pool or client
+that remains active. Normal application shutdown uses the separate messages
+`during data source shutdown` and `during connection factory shutdown`.
+
+For more detail, pass
+`--logging.level.dev.justapie.kurumi.infrastructure.common.openbao=DEBUG`
+to the application. This adds preparation, login deferral and next rotation
+messages. For a JSON log collector, Spring Boot supports
+`--logging.structured.format.console=ecs`. These are application arguments,
+outside Kurumi's `.env` allowlist. Keep HTTP bodies, SQL parameters, cache
+contents and credential values out of logs.
+
+### Other logging options
+
+These proposed signals would complement the pool lifecycle logs.
+
+| Area | Suggested signal | Where to add it |
+| --- | --- | --- |
+| AppRole and SecretID | Warn once when refresh starts failing, then summarize attempts and elapsed time on recovery | `OpenBaoSessions` and `SecretIdRotation` |
+| Transit | Log a change in signing key version after validating the new public key set. Omit JWTs, claims and key material | `TransitPublicKeys` |
+| Authorization | Record the use case and denial category in a restricted audit log. Omit arguments and principals | `UseCaseAuthorization` |
+| Spring Cache | Track hit rate and latency with aggregate metrics. Log backend failures without cache keys or values | `RedisConfiguration` |
 
 ## Token signing and verification
 
