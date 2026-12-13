@@ -1,5 +1,7 @@
 package dev.justapie.kurumi.infrastructure.common.security;
 
+import dev.justapie.kurumi.infrastructure.common.CaptureServiceLogs;
+
 import dev.justapie.kurumi.application.annotations.AllowAnonymous;
 import dev.justapie.kurumi.application.annotations.RequireAuthentication;
 import dev.justapie.kurumi.application.annotations.RequirePermission;
@@ -10,6 +12,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
+import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.beans.factory.BeanCreationException;
 import org.springframework.beans.factory.annotation.AnnotatedBeanDefinition;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -33,8 +36,26 @@ import static dev.justapie.kurumi.infrastructure.common.security.UseCaseAccessDe
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class UseCaseAuthorizationTest {
+    public interface SensitiveOperation {
+        @RequirePermission(Permission.Super)
+        String execute(String input);
+    }
+
+    @Test
+    @CaptureServiceLogs
+    void denialLogContainsOnlyUseCaseAndReason(CapturedOutput output) {
+        var operation = authorization.protect(SensitiveOperation.class, input -> input);
+        var authentication = UsernamePasswordAuthenticationToken.authenticated(
+                "private-principal", "private-password", AuthorityUtils.NO_AUTHORITIES);
+        SecurityContextHolder.getContext().setAuthentication(authentication);
+        assertThrows(UseCaseAccessDeniedException.class, () -> operation.execute("private-argument"));
+        assertTrue(output.getAll().contains("Access denied for SensitiveOperation.execute (INSUFFICIENT_PERMISSION)"));
+        assertFalse(output.getAll().contains("private-"));
+    }
+
     public interface PublicUseCase {
         @AllowAnonymous
         public String execute();

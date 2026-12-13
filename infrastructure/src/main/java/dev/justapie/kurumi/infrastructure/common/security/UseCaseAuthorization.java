@@ -7,6 +7,7 @@ import dev.justapie.kurumi.domain.role.Permission;
 import dev.justapie.kurumi.domain.role.Role;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.aopalliance.intercept.MethodInvocation;
 import org.springframework.aop.Pointcut;
 import org.springframework.aop.framework.ProxyFactory;
@@ -33,6 +34,7 @@ import java.util.function.Supplier;
 import static dev.justapie.kurumi.infrastructure.common.security.UseCaseAccessDeniedException.Reason.AUTHENTICATION_REQUIRED;
 import static dev.justapie.kurumi.infrastructure.common.security.UseCaseAccessDeniedException.Reason.INSUFFICIENT_PERMISSION;
 
+@Slf4j(topic = "kurumi.audit.authorization")
 public final class UseCaseAuthorization {
     private static final AuthorizationDecision GRANTED = new AuthorizationDecision(true);
     private static final AuthorizationDecision DENIED = new AuthorizationDecision(false);
@@ -76,7 +78,15 @@ public final class UseCaseAuthorization {
                 return GRANTED;
             }
             AccessPolicy policy = policies.get(method);
-            return policy == null ? DENIED : authorize(authentication, policy);
+            var decision = policy == null ? DENIED : authorize(authentication, policy);
+            if (!decision.isGranted()) {
+                var reason = decision instanceof UseCaseAccessDeniedException denied
+                        ? denied.reason().name() : "MISSING_POLICY";
+                log.info("Access denied for {}.{} ({})", port.getSimpleName(), method.getName(), reason);
+            } else {
+                log.debug("Access granted for {}.{}", port.getSimpleName(), method.getName());
+            }
+            return decision;
         };
         var proxy = new ProxyFactory();
         proxy.setInterfaces(port);
