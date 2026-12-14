@@ -46,7 +46,7 @@ final class RedisCacheMetrics implements MethodInterceptor {
                 return loader.get();
             };
         }
-        var sample = Timer.start(registry);
+        var sample = Timer.start(this.registry);
         String result = "error";
         try {
             Object value = invocation.proceed();
@@ -60,7 +60,7 @@ final class RedisCacheMetrics implements MethodInterceptor {
             log.warn("Redis cache {} failed", operation);
             throw failure;
         } finally {
-            sample.stop(registry.timer("kurumi.cache.operation", "operation", operation, "result", result));
+            sample.stop(this.registry.timer("kurumi.cache.operation", "operation", operation, "result", result));
         }
     }
 }

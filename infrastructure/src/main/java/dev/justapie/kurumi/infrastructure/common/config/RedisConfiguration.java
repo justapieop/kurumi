@@ -38,16 +38,16 @@ public class RedisConfiguration {
             if (url.isEmpty()) return this;
             var endpoint = RedisEndpoint.parse(url);
             return new RedisConnections(endpoint.host(), endpoint.port(),
-                    endpoint.database() == null ? db : endpoint.database(), endpoint.tls(), timeout);
+                    endpoint.database() == null ? this.db : endpoint.database(), endpoint.tls(), this.timeout);
         }
 
         public JedisConnectionFactory factory(String username, char[] password) {
-            var server = new RedisStandaloneConfiguration(host, port);
-            server.setDatabase(db);
+            var server = new RedisStandaloneConfiguration(this.host, this.port);
+            server.setDatabase(this.db);
             server.setUsername(StringUtils.hasText(username) ? username : null);
             server.setPassword(RedisPassword.of(password));
-            var client = JedisClientConfiguration.builder().connectTimeout(timeout).readTimeout(timeout);
-            if (tls) client.useSsl();
+            var client = JedisClientConfiguration.builder().connectTimeout(this.timeout).readTimeout(this.timeout);
+            if (this.tls) client.useSsl();
             return new JedisConnectionFactory(server, client.build());
         }
     }

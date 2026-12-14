@@ -20,15 +20,15 @@ public final class OpenBaoResources {
 
     // Reuse the first pool's login. Keep a single KV version for all pools and signing.
     public synchronized Names get(VaultOperations vault) {
-        if (names == null) {
+        if (this.names == null) {
             var entry = vault.opsForVersionedKeyValue("kurumi-config").get("prod/resources");
             if (entry == null || !entry.hasData()) {
                 throw new IllegalStateException("Missing OpenBao KV entry kurumi-config/prod/resources");
             }
             var data = entry.getRequiredData();
-            names = new Names(name(data, "POSTGRES_ROLE"), name(data, "REDIS_ROLE"), name(data, "TRANSIT_KEY"));
+            this.names = new Names(name(data, "POSTGRES_ROLE"), name(data, "REDIS_ROLE"), name(data, "TRANSIT_KEY"));
         }
-        return names;
+        return this.names;
     }
 
     private static String name(Map<String, Object> data, String field) {

@@ -31,7 +31,7 @@ public class RoleEntity {
     private BitSet permission;
 
     public Role toDomain() throws InvalidRoleParameter {
-        return Role.restore(id, name, createdAt, active, permission);
+        return Role.restore(this.id, this.name, this.createdAt, this.active, this.permission);
     }
 
     public static RoleEntity fromDomain(Role role) {

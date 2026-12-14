@@ -32,13 +32,13 @@ public final class JwtTokenSigner implements TokenSigner {
     @Override
     public String sign(String data) {
         // Resolve once so the header and signature use the same key across rotations.
-        var key = currentKey.get();
+        var key = this.currentKey.get();
         var header = new JWSHeader.Builder(MlDsa.ALG).type(JOSEObjectType.JWT).keyID(key.id()).build();
         Instant now = Instant.now();
         var claims = new JWTClaimsSet.Builder()
-                .issuer(issuer)
+                .issuer(this.issuer)
                 .issueTime(Date.from(now))
-                .expirationTime(Date.from(now.plus(ttl)))
+                .expirationTime(Date.from(now.plus(this.ttl)))
                 .claim("data", Objects.requireNonNull(data))
                 .build();
         var jwt = new SignedJWT(header, claims);

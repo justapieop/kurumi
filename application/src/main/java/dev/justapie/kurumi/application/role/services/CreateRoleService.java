@@ -16,8 +16,8 @@ public class CreateRoleService implements CreateRoleUseCase {
 
     @Override
     public Role createNewRole(String name, BitSet permission, boolean active) throws InvalidRoleParameter {
-        Role role = Role.create(roleIdGenerator.generate(), name, permission, active);
-        roleRepository.save(role);
+        Role role = Role.create(this.roleIdGenerator.generate(), name, permission, active);
+        this.roleRepository.save(role);
         return role;
     }
 }

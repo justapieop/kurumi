@@ -47,7 +47,7 @@ public class UseCaseAuthorizationTest {
     @Test
     @CaptureServiceLogs
     void denialLogContainsOnlyUseCaseAndReason(CapturedOutput output) {
-        var operation = authorization.protect(SensitiveOperation.class, input -> input);
+        var operation = this.authorization.protect(SensitiveOperation.class, input -> input);
         var authentication = UsernamePasswordAuthenticationToken.authenticated(
                 "private-principal", "private-password", AuthorityUtils.NO_AUTHORITIES);
         SecurityContextHolder.getContext().setAuthentication(authentication);
@@ -100,8 +100,8 @@ public class UseCaseAuthorizationTest {
 
     @Test
     public void anonymousCallsCanOnlyEnterPublicUseCases() {
-        var publicUseCase = authorization.protect(PublicUseCase.class, () -> "public");
-        var authenticated = authorization.protect(AuthenticatedUseCase.class, () -> "signed in");
+        var publicUseCase = this.authorization.protect(PublicUseCase.class, () -> "public");
+        var authenticated = this.authorization.protect(AuthenticatedUseCase.class, () -> "signed in");
 
         assertEquals("public", publicUseCase.execute());
         assertEquals(AUTHENTICATION_REQUIRED,
@@ -121,23 +121,23 @@ public class UseCaseAuthorizationTest {
     @Test
     public void nestedProtectedCallsUseTheOuterCallerAndRejectBeforeDelegating() throws Exception {
         var calls = new AtomicInteger();
-        var inner = authorization.protect(ProtectedUseCase.class, () -> {
+        var inner = this.authorization.protect(ProtectedUseCase.class, () -> {
             calls.incrementAndGet();
             return "created";
         });
-        var outer = authorization.protect(PublicUseCase.class, inner::execute);
+        var outer = this.authorization.protect(PublicUseCase.class, inner::execute);
 
         assertEquals(AUTHENTICATION_REQUIRED,
                 assertThrows(UseCaseAccessDeniedException.class, outer::execute).reason());
         assertEquals(INSUFFICIENT_PERMISSION, assertThrows(UseCaseAccessDeniedException.class,
-                () -> authorization.executeAsAuthenticated(Optional.empty(), outer::execute)).reason());
+                () -> this.authorization.executeAsAuthenticated(Optional.empty(), outer::execute)).reason());
         assertEquals(0, calls.get());
 
         var permissions = new BitSet();
         permissions.set(Permission.Super.ordinal());
         var role = Role.create(new RoleId("admin"), "Admin", permissions, true);
 
-        assertEquals("created", authorization.executeAsAuthenticated(Optional.of(role), outer::execute));
+        assertEquals("created", this.authorization.executeAsAuthenticated(Optional.of(role), outer::execute));
         assertEquals(AUTHENTICATION_REQUIRED,
                 assertThrows(UseCaseAccessDeniedException.class, outer::execute).reason());
         assertEquals(1, calls.get());
@@ -146,18 +146,18 @@ public class UseCaseAuthorizationTest {
     @Test
     public void rejectsInvalidAccessPolicies() {
         assertThrows(IllegalArgumentException.class,
-                () -> authorization.protect(UnclassifiedUseCase.class, () -> "unclassified"));
+                () -> this.authorization.protect(UnclassifiedUseCase.class, () -> "unclassified"));
         assertThrows(IllegalArgumentException.class,
-                () -> authorization.protect(ConflictingUseCase.class, () -> "conflicting"));
+                () -> this.authorization.protect(ConflictingUseCase.class, () -> "conflicting"));
         assertThrows(IllegalArgumentException.class,
-                () -> authorization.protect(EmptyPermissionsUseCase.class, () -> "empty"));
+                () -> this.authorization.protect(EmptyPermissionsUseCase.class, () -> "empty"));
     }
 
     @Test
     public void missingAccessPolicyPreventsContextStartup() {
         try (var context = new AnnotationConfigApplicationContext()) {
             context.registerBean(UnclassifiedUseCase.class,
-                    () -> authorization.protect(UnclassifiedUseCase.class, () -> "unclassified"));
+                    () -> this.authorization.protect(UnclassifiedUseCase.class, () -> "unclassified"));
 
             var failure = assertThrows(BeanCreationException.class, context::refresh);
             assertEquals(IllegalArgumentException.class, failure.getMostSpecificCause().getClass());
@@ -166,17 +166,17 @@ public class UseCaseAuthorizationTest {
 
     @Test
     public void checksEveryPermissionAndItsPrerequisites() throws Exception {
-        var useCase = authorization.protect(MultiPermissionUseCase.class, () -> "authorized");
-        var withoutPrerequisite = role(true, Permission.RoleCreate, Permission.RoleDelete);
-        var missingPermission = role(true, Permission.RoleRead, Permission.RoleCreate);
-        var inactiveAdmin = role(false, Permission.Super);
-        var allowed = role(true, Permission.RoleRead, Permission.RoleCreate, Permission.RoleDelete);
+        var useCase = this.authorization.protect(MultiPermissionUseCase.class, () -> "authorized");
+        var withoutPrerequisite = this.role(true, Permission.RoleCreate, Permission.RoleDelete);
+        var missingPermission = this.role(true, Permission.RoleRead, Permission.RoleCreate);
+        var inactiveAdmin = this.role(false, Permission.Super);
+        var allowed = this.role(true, Permission.RoleRead, Permission.RoleCreate, Permission.RoleDelete);
 
         for (Role role : new Role[]{withoutPrerequisite, missingPermission, inactiveAdmin}) {
             assertEquals(INSUFFICIENT_PERMISSION, assertThrows(UseCaseAccessDeniedException.class,
-                    () -> authorization.executeAsAuthenticated(Optional.of(role), useCase::execute)).reason());
+                    () -> this.authorization.executeAsAuthenticated(Optional.of(role), useCase::execute)).reason());
         }
-        assertEquals("authorized", authorization.executeAsAuthenticated(Optional.of(allowed), useCase::execute));
+        assertEquals("authorized", this.authorization.executeAsAuthenticated(Optional.of(allowed), useCase::execute));
     }
 
     @TestFactory
@@ -192,7 +192,7 @@ public class UseCaseAuthorizationTest {
         assertFalse(ports.isEmpty(), "No application use-case interfaces were discovered");
 
         return ports.stream().map(port -> DynamicTest.dynamicTest(port.getBeanClassName(), () ->
-                validatePort(ClassUtils.resolveClassName(port.getBeanClassName(), getClass().getClassLoader()))));
+                this.validatePort(ClassUtils.resolveClassName(port.getBeanClassName(), this.getClass().getClassLoader()))));
     }
 
     private <T> void validatePort(Class<T> port) {
@@ -200,7 +200,7 @@ public class UseCaseAuthorizationTest {
                 (proxy, method, args) -> {
                     throw new AssertionError("Validation must not invoke the use case");
                 });
-        authorization.protect(port, port.cast(delegate));
+        this.authorization.protect(port, port.cast(delegate));
     }
 
     private Role role(boolean active, Permission... permissions) throws Exception {

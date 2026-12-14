@@ -46,44 +46,44 @@ public final class RotatingDataSource extends AbstractDataSource implements Auto
         this.poolConfig = poolConfig;
         this.role = role;
         this.clock = clock;
-        this.current = prepare();
-        log.info("PostgreSQL pool {} is active. Lease rotation due at {}", current.name, current.rotateAt);
+        this.current = this.prepare();
+        log.info("PostgreSQL pool {} is active. Lease rotation due at {}", this.current.name, this.current.rotateAt);
     }
 
     protected <T> T withVault(Function<VaultOperations, T> operation) {
-        return withSession(session -> operation.apply(session.vault()));
+        return this.withSession(session -> operation.apply(session.vault()));
     }
 
     <T> T withSession(Function<OpenBaoSessions.Session, T> operation) {
-        Generation selected = acquire();
+        Generation selected = this.acquire();
         if (selected == null) throw new IllegalStateException("OpenBao session closed");
         try {
             return operation.apply(selected.session);
         } finally {
-            release(selected);
+            this.release(selected);
         }
     }
 
     private Generation acquire() {
-        synchronized (routing) {
-            if (current != null) current.activeAcquisitions++;
-            return current;
+        synchronized (this.routing) {
+            if (this.current != null) this.current.activeAcquisitions++;
+            return this.current;
         }
     }
 
     private void release(Generation selected) {
-        synchronized (routing) {
+        synchronized (this.routing) {
             selected.activeAcquisitions--;
         }
     }
 
     private Generation prepare() throws SQLException {
-        var session = login.get();
+        var session = this.login.get();
         HikariDataSource pool = null;
         try {
-            var path = "database/creds/" + role.apply(session.vault());
-            var config = poolConfig.apply(session.vault());
-            var issued = clock.instant();
+            var path = "database/creds/" + this.role.apply(session.vault());
+            var config = this.poolConfig.apply(session.vault());
+            var issued = this.clock.instant();
             var secret = Objects.requireNonNull(session.vault().read(path), "Missing database lease");
             config.setUsername(OpenBaoSessions.required(secret.getRequiredData(), "username"));
             config.setPassword(OpenBaoSessions.required(secret.getRequiredData(), "password"));
@@ -94,10 +94,10 @@ public final class RotatingDataSource extends AbstractDataSource implements Auto
             }
             var leaseEnd = issued.plusSeconds(secret.getLeaseDuration());
             var rotateAt = issued.plus(Duration.between(issued, leaseEnd).dividedBy(2));
-            if (!rotateAt.isAfter(clock.instant()) || !session.expires().isAfter(clock.instant())) throw new SQLException("Insufficient database lease lifetime");
+            if (!rotateAt.isAfter(this.clock.instant()) || !session.expires().isAfter(this.clock.instant())) throw new SQLException("Insufficient database lease lifetime");
             // Hikari generates unique default names, but a configured name can repeat across rotations.
-            generationNumber++;
-            var name = customName ? pool.getPoolName() + "#" + generationNumber : pool.getPoolName();
+            this.generationNumber++;
+            var name = customName ? pool.getPoolName() + "#" + this.generationNumber : pool.getPoolName();
             return new Generation(name, pool, session, rotateAt);
         } catch (RuntimeException | SQLException failure) {
             if (pool != null) {
@@ -111,12 +111,12 @@ public final class RotatingDataSource extends AbstractDataSource implements Auto
 
     @Override
     public Connection getConnection() throws SQLException {
-        Generation selected = acquire();
+        Generation selected = this.acquire();
         if (selected == null) throw new SQLException("Datasource closed");
         try {
             return selected.pool.getConnection();
         } finally {
-            release(selected);
+            this.release(selected);
         }
     }
 
@@ -127,16 +127,16 @@ public final class RotatingDataSource extends AbstractDataSource implements Auto
 
     @Scheduled(fixedDelayString = "${kurumi.rotation.poll-interval:5s}")
     public synchronized void refresh() {
-        if (current == null) return;
+        if (this.current == null) return;
         try {
-            boolean replaceSession = current.session.needsReplacement(clock.instant());
-            if (replaceSession || !clock.instant().isBefore(current.rotateAt)) {
-                var previous = current;
+            boolean replaceSession = this.current.session.needsReplacement(this.clock.instant());
+            if (replaceSession || !this.clock.instant().isBefore(this.current.rotateAt)) {
+                var previous = this.current;
                 log.debug("Preparing PostgreSQL replacement for {}", previous.name);
-                var replacement = prepare();
-                synchronized (routing) {
-                    retired.add(previous);
-                    current = replacement;
+                var replacement = this.prepare();
+                synchronized (this.routing) {
+                    this.retired.add(previous);
+                    this.current = replacement;
                 }
                 log.info("PostgreSQL credentials rotated ({}). New connections use {}. Retiring {} after current work finishes",
                         replaceSession ? "OpenBao session replacement" : "lease midpoint",
@@ -144,13 +144,13 @@ public final class RotatingDataSource extends AbstractDataSource implements Auto
                 log.debug("PostgreSQL pool {} lease rotation due at {}", replacement.name, replacement.rotateAt);
             }
         } catch (OpenBaoSessions.LoginDeferredException deferred) {
-            log.debug("PostgreSQL pool {} retained while AppRole login is deferred", current.name);
+            log.debug("PostgreSQL pool {} retained while AppRole login is deferred", this.current.name);
         } catch (SQLException | RuntimeException ex) {
             log.warn("PostgreSQL credential rotation failed ({}). Pool {} remains active",
-                    ex.getClass().getSimpleName(), current.name);
+                    ex.getClass().getSimpleName(), this.current.name);
         }
-        retired.removeIf(generation -> {
-            synchronized (routing) {
+        this.retired.removeIf(generation -> {
+            synchronized (this.routing) {
                 if (generation.activeAcquisitions != 0 || generation.pool.getHikariPoolMXBean().getActiveConnections() != 0)
                     return false;
             }
@@ -176,15 +176,15 @@ public final class RotatingDataSource extends AbstractDataSource implements Auto
 
     @Override
     public synchronized void close() {
-        synchronized (routing) {
-            if (current == null) return;
-            retired.add(current);
-            current = null;
+        synchronized (this.routing) {
+            if (this.current == null) return;
+            this.retired.add(this.current);
+            this.current = null;
         }
-        retired.forEach(generation -> {
+        this.retired.forEach(generation -> {
             log.info("Closing PostgreSQL pool {} during data source shutdown", generation.name);
             dispose(generation);
         });
-        retired.clear();
+        this.retired.clear();
     }
 }

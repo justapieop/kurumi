@@ -32,7 +32,7 @@ public final class MlDsa {
         public Base64URL sign(JWSHeader header, byte[] input) throws JOSEException {
             try {
                 var signature = Signature.getInstance(ALG.getName());
-                signature.initSign(key);
+                signature.initSign(this.key);
                 signature.update(input);
                 return Base64URL.encode(signature.sign());
             } catch (GeneralSecurityException e) {
@@ -52,7 +52,7 @@ public final class MlDsa {
         public boolean verify(JWSHeader header, byte[] input, Base64URL encoded) throws JOSEException {
             try {
                 var signature = Signature.getInstance(ALG.getName());
-                signature.initVerify(key);
+                signature.initVerify(this.key);
                 signature.update(input);
                 return signature.verify(encoded.decode());
             } catch (GeneralSecurityException e) {

@@ -13,16 +13,16 @@ public class MigrateTest {
             + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;NON_KEYWORDS=VALUE";
 
     private void execute(String mode) {
-        Migrate.run(Migrate.config(mode).dataSource(url, "sa", ""), mode);
+        Migrate.run(Migrate.config(mode).dataSource(this.url, "sa", ""), mode);
     }
 
     @Test
     public void infoDoesNotApplySqlAndRepeatedRunsApplyV1Once() throws Exception {
-        try (var db = DriverManager.getConnection(url, "sa", ""); var sql = db.createStatement()) {
-            execute("info");
+        try (var db = DriverManager.getConnection(this.url, "sa", ""); var sql = db.createStatement()) {
+            this.execute("info");
             assertFalse(sql.executeQuery("SELECT 1 FROM information_schema.tables WHERE table_schema='public'").next());
-            execute("migrate");
-            execute("migrate");
+            this.execute("migrate");
+            this.execute("migrate");
             assertFalse(sql.executeQuery("SELECT * FROM roles, users").next());
             var rows = sql.executeQuery("SELECT version FROM flyway_schema_history WHERE type='SQL' AND success");
             assertTrue(rows.next());
@@ -33,12 +33,12 @@ public class MigrateTest {
 
     @Test
     public void legacySchemaNeedsExplicitBaselineAndRetainsData() throws Exception {
-        try (var db = DriverManager.getConnection(url, "sa", ""); var sql = db.createStatement()) {
+        try (var db = DriverManager.getConnection(this.url, "sa", ""); var sql = db.createStatement()) {
             sql.execute("CREATE TABLE users (value varchar(255) PRIMARY KEY)");
             sql.execute("INSERT INTO users VALUES ('existing')");
-            assertThrows(FlywayException.class, () -> execute("migrate"));
-            execute("baseline");
-            execute("migrate");
+            assertThrows(FlywayException.class, () -> this.execute("migrate"));
+            this.execute("baseline");
+            this.execute("migrate");
             assertFalse(sql.executeQuery("SELECT * FROM roles").next());
             assertTrue(sql.executeQuery("SELECT * FROM users WHERE value='existing'").next());
         }

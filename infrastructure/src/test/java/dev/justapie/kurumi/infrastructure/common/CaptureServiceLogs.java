@@ -16,7 +16,7 @@ public @interface CaptureServiceLogs {
     final class Levels implements BeforeEachCallback {
         @Override
         public void beforeEach(ExtensionContext context) {
-            var logging = LoggingSystem.get(getClass().getClassLoader());
+            var logging = LoggingSystem.get(this.getClass().getClassLoader());
             var store = context.getStore(ExtensionContext.Namespace.create(Levels.class));
             for (var name : new String[]{"dev.justapie.kurumi", "kurumi.audit.authorization", "com.zaxxer.hikari.HikariDataSource"}) {
                 var config = logging.getLoggerConfiguration(name);

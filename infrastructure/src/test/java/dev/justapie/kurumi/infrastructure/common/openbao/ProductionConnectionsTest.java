@@ -76,7 +76,7 @@ public class ProductionConnectionsTest {
         private final AtomicInteger calls = new AtomicInteger();
 
         @Cacheable("example")
-        public int load(String key) { return calls.incrementAndGet(); }
+        public int load(String key) { return this.calls.incrementAndGet(); }
 
         @CacheEvict("example")
         public void evict(String key) {}

@@ -59,23 +59,23 @@ public final class RotatingRedisConnectionFactory implements RedisConnectionFact
         this.factory = factory;
         this.role = role;
         this.clock = clock;
-        this.current = prepare();
-        log.info("Redis client {} is active. Lease rotation due at {}", current.name, current.rotateAt);
+        this.current = this.prepare();
+        log.info("Redis client {} is active. Lease rotation due at {}", this.current.name, this.current.rotateAt);
     }
 
     private Generation prepare() {
-        var session = login.get();
+        var session = this.login.get();
         JedisConnectionFactory candidate = null;
         try {
-            var path = "database/creds/" + role.apply(session.vault());
-            var issued = clock.instant();
+            var path = "database/creds/" + this.role.apply(session.vault());
+            var issued = this.clock.instant();
             var secret = session.vault().read(path);
             if (secret == null || secret.getLeaseDuration() <= 0 || secret.getLeaseId() == null
                     || secret.getLeaseId().isBlank()) {
                 throw new IllegalStateException("OpenBao did not return a Redis credential lease");
             }
             var data = secret.getRequiredData();
-            candidate = factory.apply(session.vault(), new DefaultRedisCredentials(OpenBaoSessions.required(data, "username"),
+            candidate = this.factory.apply(session.vault(), new DefaultRedisCredentials(OpenBaoSessions.required(data, "username"),
                     OpenBaoSessions.required(data, "password").toCharArray()));
             candidate.afterPropertiesSet();
             try (var connection = candidate.getConnection()) {
@@ -83,9 +83,9 @@ public final class RotatingRedisConnectionFactory implements RedisConnectionFact
             }
             var leaseEnd = issued.plusSeconds(secret.getLeaseDuration());
             var rotateAt = issued.plus(Duration.between(issued, leaseEnd).dividedBy(2));
-            if (!rotateAt.isAfter(clock.instant()) || !session.expires().isAfter(clock.instant())) throw new IllegalStateException("Insufficient Redis lease lifetime");
-            generationNumber++;
-            return new Generation("Jedis-" + generationNumber, candidate, session, rotateAt);
+            if (!rotateAt.isAfter(this.clock.instant()) || !session.expires().isAfter(this.clock.instant())) throw new IllegalStateException("Insufficient Redis lease lifetime");
+            this.generationNumber++;
+            return new Generation("Jedis-" + this.generationNumber, candidate, session, rotateAt);
         } catch (RuntimeException failure) {
             dispose(candidate, session);
             throw failure;
@@ -95,15 +95,15 @@ public final class RotatingRedisConnectionFactory implements RedisConnectionFact
     @Override
     public RedisConnection getConnection() {
         Generation selected;
-        synchronized (routing) {
-            selected = current;
+        synchronized (this.routing) {
+            selected = this.current;
             if (selected == null) throw new IllegalStateException("Redis connection factory closed");
             selected.borrowers++;
         }
         try {
-            return trackClose(selected.factory.getConnection(), selected);
+            return this.trackClose(selected.factory.getConnection(), selected);
         } catch (RuntimeException failure) {
-            release(selected);
+            this.release(selected);
             throw failure;
         }
     }
@@ -120,7 +120,7 @@ public final class RotatingRedisConnectionFactory implements RedisConnectionFact
                 try {
                     delegate.close();
                 } finally {
-                    release(selected);
+                    this.release(selected);
                 }
             }
             return null;
@@ -134,23 +134,23 @@ public final class RotatingRedisConnectionFactory implements RedisConnectionFact
     }
 
     private void release(Generation generation) {
-        synchronized (routing) {
+        synchronized (this.routing) {
             generation.borrowers--;
         }
     }
 
     @Scheduled(fixedDelayString = "${kurumi.rotation.poll-interval:5s}")
     public synchronized void refresh() {
-        if (current == null) return;
-        boolean replaceSession = current.session.needsReplacement(clock.instant());
-        if (replaceSession || !clock.instant().isBefore(current.rotateAt)) {
-            var previous = current;
+        if (this.current == null) return;
+        boolean replaceSession = this.current.session.needsReplacement(this.clock.instant());
+        if (replaceSession || !this.clock.instant().isBefore(this.current.rotateAt)) {
+            var previous = this.current;
             try {
                 log.debug("Preparing Redis replacement for {}", previous.name);
-                var replacement = prepare();
-                synchronized (routing) {
-                    retired.add(previous);
-                    current = replacement;
+                var replacement = this.prepare();
+                synchronized (this.routing) {
+                    this.retired.add(previous);
+                    this.current = replacement;
                 }
                 log.info("Redis credentials rotated ({}). New connections use {}. Retiring {} after current work finishes",
                         replaceSession ? "OpenBao session replacement" : "lease midpoint", replacement.name, previous.name);
@@ -162,8 +162,8 @@ public final class RotatingRedisConnectionFactory implements RedisConnectionFact
                         failure.getClass().getSimpleName(), previous.name);
             }
         }
-        retired.removeIf(generation -> {
-            synchronized (routing) {
+        this.retired.removeIf(generation -> {
+            synchronized (this.routing) {
                 if (generation.borrowers != 0) return false;
             }
             log.info("Closing retired Redis client {} after credential rotation. All connections returned", generation.name);
@@ -207,15 +207,15 @@ public final class RotatingRedisConnectionFactory implements RedisConnectionFact
 
     @Override
     public synchronized void close() {
-        synchronized (routing) {
-            if (current == null) return;
-            retired.add(current);
-            current = null;
+        synchronized (this.routing) {
+            if (this.current == null) return;
+            this.retired.add(this.current);
+            this.current = null;
         }
-        retired.forEach(generation -> {
+        this.retired.forEach(generation -> {
             log.info("Closing Redis client {} during connection factory shutdown", generation.name);
             dispose(generation.factory, generation.session);
         });
-        retired.clear();
+        this.retired.clear();
     }
 }

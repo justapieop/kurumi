@@ -81,7 +81,7 @@ public class MainTest {
     @Test
     public void registeredRoleUseCaseChecksSecurityBeforeInvokingItsService() {
         var denial = assertThrows(UseCaseAccessDeniedException.class,
-                () -> createRole.createNewRole("Unexpected role", null, true));
+                () -> this.createRole.createNewRole("Unexpected role", null, true));
         assertEquals(UseCaseAccessDeniedException.Reason.AUTHENTICATION_REQUIRED, denial.reason());
     }
 
@@ -89,7 +89,7 @@ public class MainTest {
     @ValueSource(strings = {"/actuator/health", "/actuator/health/liveness", "/actuator/health/readiness"})
     public void healthEndpointsAreUp(String path) throws Exception {
         try (var client = HttpClient.newHttpClient()) {
-            var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+            var request = HttpRequest.newBuilder(URI.create("http://localhost:" + this.port + path))
                     .timeout(Duration.ofSeconds(10))
                     .GET()
                     .build();

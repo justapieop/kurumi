@@ -51,31 +51,31 @@ class OpenBaoHealthTest {
     void reportsFailuresAndExpirationWithoutChangingProbes(@Autowired OpenBaoSessions sessions,
             @Autowired SecretIdRotation rotation) throws Exception {
         try (var client = HttpClient.newHttpClient()) {
-            var initial = get(client, "/openbao", 200);
+            var initial = this.get(client, "/openbao", 200);
             assertEquals("UNKNOWN", component(initial, "secretIdExpiration"));
             assertEquals("UNKNOWN", component(initial, "secretIdRotation"));
 
             when(sessions.authenticationFailed()).thenReturn(true);
             when(rotation.failed()).thenReturn(true);
-            var failure = get(client, "/openbao", 503);
+            var failure = this.get(client, "/openbao", 503);
             assertEquals("DOWN", component(failure, "authentication"));
             assertEquals("DOWN", component(failure, "secretIdRotation"));
-            assertEquals("UP", get(client, "/liveness", 200).path("status").asString());
-            assertEquals("UP", get(client, "/readiness", 200).path("status").asString());
-            assertFalse(get(client, "", 503).has("components"));
+            assertEquals("UP", this.get(client, "/liveness", 200).path("status").asString());
+            assertEquals("UP", this.get(client, "/readiness", 200).path("status").asString());
+            assertFalse(this.get(client, "", 503).has("components"));
 
             when(sessions.authenticationFailed()).thenReturn(false);
             when(rotation.failed()).thenReturn(false);
             when(rotation.lastIssued()).thenReturn(new SecretIdRotation.Lifetime(
                     Instant.EPOCH.plusSeconds(450), Instant.EPOCH.plusSeconds(600)));
             when(sessions.clock().instant()).thenReturn(Instant.EPOCH.plusSeconds(449));
-            assertEquals("UP", get(client, "/openbao", 200).path("status").asString());
+            assertEquals("UP", this.get(client, "/openbao", 200).path("status").asString());
             when(sessions.clock().instant()).thenReturn(Instant.EPOCH.plusSeconds(450));
-            var warning = get(client, "/openbao", 200);
+            var warning = this.get(client, "/openbao", 200);
             assertEquals("EXPIRING", component(warning, "secretIdExpiration"));
             assertEquals("EXPIRING", warning.path("status").asString());
             when(sessions.clock().instant()).thenReturn(Instant.EPOCH.plusSeconds(600));
-            assertEquals("DOWN", component(get(client, "/openbao", 503), "secretIdExpiration"));
+            assertEquals("DOWN", component(this.get(client, "/openbao", 503), "secretIdExpiration"));
             verify(sessions, never()).login();
             verify(rotation, never()).refresh();
         }
@@ -86,11 +86,11 @@ class OpenBaoHealthTest {
     }
 
     private JsonNode get(HttpClient client, String suffix, int expectedStatus) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/actuator/health" + suffix)).build();
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + this.port + "/actuator/health" + suffix)).build();
         var response = client.send(request, HttpResponse.BodyHandlers.ofString());
         assertEquals(expectedStatus, response.statusCode(), response.body());
         assertFalse(response.body().contains("private-secret-id"));
         assertFalse(response.body().contains("\"details\""));
-        return mapper.readTree(response.body());
+        return this.mapper.readTree(response.body());
     }
 }

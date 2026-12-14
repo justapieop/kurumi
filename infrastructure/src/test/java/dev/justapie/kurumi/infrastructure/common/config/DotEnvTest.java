@@ -20,13 +20,13 @@ public class DotEnvTest {
             "REDIS_URL=redis://user:password@local", "REDIS_URL=http://cache", "REDIS_URL=redis://cache:65536",
             "REDIS_URL=redis://cache/-1", "REDIS_URL=redis://cache/0?password=example", "OPENBAO_ROLE_NAME=kurumi-prod"})
     public void rejectsUnsupportedSettings(String input) throws Exception {
-        Path file = Files.writeString(directory.resolve(".env"), input);
+        Path file = Files.writeString(this.directory.resolve(".env"), input);
         assertThrows(IllegalArgumentException.class, () -> DotEnv.read(file));
     }
 
     @Test
     public void acceptsRedisUrlWithTlsAndDatabase() throws Exception {
-        var file = Files.writeString(directory.resolve(".env"), "REDIS_URL=rediss://cache.local:6380/3");
+        var file = Files.writeString(this.directory.resolve(".env"), "REDIS_URL=rediss://cache.local:6380/3");
         var settings = DotEnv.read(file);
         assertEquals(new RedisEndpoint("cache.local", 6380, true, 3),
                 RedisEndpoint.parse(settings.getProperty("REDIS_URL")));
@@ -35,7 +35,7 @@ public class DotEnvTest {
 
     @Test
     public void acceptsOpenBaoSettingsWithoutLocalDatabaseUrl() throws Exception {
-        Path file = Files.writeString(directory.resolve(".env"), """
+        Path file = Files.writeString(this.directory.resolve(".env"), """
                 PROFILE=prod
                 OPENBAO_SCHEME=http
                 OPENBAO_HOST=127.0.0.1
@@ -55,7 +55,7 @@ public class DotEnvTest {
 
     @Test
     public void acceptsMissingFileAndSupportedSettings() throws Exception {
-        Path file = directory.resolve(".env");
+        Path file = this.directory.resolve(".env");
         assertTrue(DotEnv.read(file).isEmpty());
         String url = "postgresql://db:5432/app?sslmode=verify-full";
         Files.writeString(file, """
@@ -74,7 +74,7 @@ public class DotEnvTest {
 
     @Test
     public void reportsMalformedLinesWithoutExposingTheirContents() throws Exception {
-        Path file = Files.writeString(directory.resolve(".env"), "DB_PASSWORD sample-secret");
+        Path file = Files.writeString(this.directory.resolve(".env"), "DB_PASSWORD sample-secret");
         var error = assertThrows(IllegalArgumentException.class, () -> DotEnv.read(file));
         assertFalse(error.getMessage().contains("sample-secret"));
         assertNull(error.getCause());

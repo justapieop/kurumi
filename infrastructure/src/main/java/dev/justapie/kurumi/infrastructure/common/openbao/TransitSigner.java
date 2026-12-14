@@ -28,10 +28,10 @@ public final class TransitSigner extends BaseJWSProvider implements JWSSigner {
     @Override
     public Base64URL sign(JWSHeader header, byte[] signingInput) throws JOSEException {
         if (!MlDsa.ALG.equals(header.getAlgorithm())) throw new JOSEException("Expected ML-DSA-65");
-        var response = sessions.withVault(vault -> vault.write(path, Map.of(
+        var response = this.sessions.withVault(vault -> vault.write(this.path, Map.of(
                 "input", Base64.getEncoder().encodeToString(signingInput),
-                "key_version", version)));
-        String prefix = "vault:v" + version + ":";
+                "key_version", this.version)));
+        String prefix = "vault:v" + this.version + ":";
         if (response == null || !(response.getRequiredData().get("signature") instanceof String signature)
                 || !signature.startsWith(prefix) || signature.length() == prefix.length()) {
             throw new JOSEException("Missing or unexpected Transit signature version");

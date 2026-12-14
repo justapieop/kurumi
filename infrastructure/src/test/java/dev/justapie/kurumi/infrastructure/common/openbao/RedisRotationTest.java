@@ -124,20 +124,20 @@ public class RedisRotationTest {
         private final CountDownLatch release = new CountDownLatch(1);
 
         public RedisEndpoint() throws IOException {
-            server = new ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"));
+            this.server = new ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"));
             Thread.startVirtualThread(() -> {
-                while (!server.isClosed()) {
+                while (!this.server.isClosed()) {
                     try {
-                        var socket = server.accept();
-                        Thread.startVirtualThread(() -> serve(socket));
+                        var socket = this.server.accept();
+                        Thread.startVirtualThread(() -> this.serve(socket));
                     } catch (IOException ex) {
-                        if (!server.isClosed()) throw new UncheckedIOException(ex);
+                        if (!this.server.isClosed()) throw new UncheckedIOException(ex);
                     }
                 }
             });
         }
 
-        public int port() { return server.getLocalPort(); }
+        public int port() { return this.server.getLocalPort(); }
 
         private void serve(Socket socket) {
             // ISO-8859-1 maps each RESP payload byte to one char, including serialized cache values.
@@ -164,26 +164,26 @@ public class RedisRotationTest {
                     if (command.equals("HELLO") || command.equals("AUTH")) {
                         int user = command.equals("AUTH") ? 1 : 3;
                         boolean authenticated = args.size() > user + 1
-                                && args.get(user + 1).equals(credentials.get(args.get(user)));
+                                && args.get(user + 1).equals(this.credentials.get(args.get(user)));
                         authenticatedUser = authenticated ? args.get(user) : null;
-                        if (authenticated) lastAuthenticated.set(authenticatedUser);
+                        if (authenticated) this.lastAuthenticated.set(authenticatedUser);
                         if (!authenticated) result = "-WRONGPASS invalid credentials";
                         else if (command.equals("HELLO")) result = "%3\r\n+server\r\n+redis\r\n+version\r\n+7.2.0\r\n+proto\r\n:3";
-                    } else if (authenticatedUser == null || !credentials.containsKey(authenticatedUser)) {
+                    } else if (authenticatedUser == null || !this.credentials.containsKey(authenticatedUser)) {
                         result = "-NOAUTH authentication required";
                     } else if (command.equals("PING")) {
-                        if (holdNextPing.compareAndSet(true, false)) {
-                            entered.countDown();
-                            release.await(8, TimeUnit.SECONDS);
+                        if (this.holdNextPing.compareAndSet(true, false)) {
+                            this.entered.countDown();
+                            this.release.await(8, TimeUnit.SECONDS);
                         }
-                        result = credentials.containsKey(authenticatedUser) ? "+PONG" : "-NOAUTH user revoked";
+                        result = this.credentials.containsKey(authenticatedUser) ? "+PONG" : "-NOAUTH user revoked";
                     } else if (command.equals("GET")) {
-                        String value = values.get(args.get(1));
+                        String value = this.values.get(args.get(1));
                         result = value == null ? "$-1" : "$" + value.length() + "\r\n" + value;
                     } else if (command.equals("SET")) {
-                        values.put(args.get(1), args.get(2));
+                        this.values.put(args.get(1), args.get(2));
                     } else if (command.equals("DEL")) {
-                        result = values.remove(args.get(1)) == null ? ":0" : ":1";
+                        result = this.values.remove(args.get(1)) == null ? ":0" : ":1";
                     }
                     out.write(result + "\r\n");
                     out.flush();
@@ -197,8 +197,8 @@ public class RedisRotationTest {
 
         @Override
         public void close() throws IOException {
-            release.countDown();
-            server.close();
+            this.release.countDown();
+            this.server.close();
         }
     }
 }

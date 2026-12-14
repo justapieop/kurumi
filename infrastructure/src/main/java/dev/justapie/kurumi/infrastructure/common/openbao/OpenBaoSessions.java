@@ -50,35 +50,35 @@ public final class OpenBaoSessions {
     }
 
     public Session login() {
-        return login(wrapperFile);
+        return this.login(this.wrapperFile);
     }
 
     boolean authenticationFailed() {
-        return !failedLogins.isEmpty();
+        return !this.failedLogins.isEmpty();
     }
 
     public Session login(Path wrappingTokenFile) {
-        if (secretFile == null) return trackedLogin(wrappingTokenFile);
+        if (this.secretFile == null) return this.trackedLogin(wrappingTokenFile);
         // Publish the outcome before the next pool can attempt the shared SecretID.
         synchronized (this) {
-            return trackedLogin(secretFile);
+            return this.trackedLogin(this.secretFile);
         }
     }
 
     private Session trackedLogin(Path file) {
         // A successful wrapped login for one pool must not clear the other pool's failure.
         try {
-            var session = secretFile == null ? loginWrapped(file) : loginWithSecretId(file);
-            var previous = failedLogins.remove(file);
-            if (previous != null) previous.recovered(clock.instant(), log, "OpenBao AppRole login");
+            var session = this.secretFile == null ? this.loginWrapped(file) : this.loginWithSecretId(file);
+            var previous = this.failedLogins.remove(file);
+            if (previous != null) previous.recovered(this.clock.instant(), log, "OpenBao AppRole login");
             return session;
         } catch (LoginDeferredException deferred) {
             // No login request was made on this poll.
             throw deferred;
         } catch (RuntimeException ex) {
-            boolean rejected = failure != null && failure.retryAt().equals(Instant.MAX);
-            failedLogins.compute(file, (ignored, previous) -> FailureWindow.record(
-                    previous, clock.instant(), log, "OpenBao AppRole login",
+            boolean rejected = this.failure != null && this.failure.retryAt().equals(Instant.MAX);
+            this.failedLogins.compute(file, (ignored, previous) -> FailureWindow.record(
+                    previous, this.clock.instant(), log, "OpenBao AppRole login",
                     rejected ? "Waiting for a different SecretID" : "Check login file and OpenBao availability"));
             // Spring may print this exception during startup. Discard file paths and server responses.
             throw new LoginDeferredException(rejected
@@ -89,14 +89,14 @@ public final class OpenBaoSessions {
 
     private Session loginWrapped(Path wrappingTokenFile) {
         var options = AppRoleAuthenticationOptions.builder()
-                .roleId(AppRoleAuthenticationOptions.RoleId.provided(role))
+                .roleId(AppRoleAuthenticationOptions.RoleId.provided(this.role))
                 .secretId(AppRoleAuthenticationOptions.SecretId.wrapped(VaultToken.of(read(wrappingTokenFile)))).build();
-        Instant start = clock.instant();
-        var token = new AppRoleAuthentication(options, client.build()).login();
+        Instant start = this.clock.instant();
+        var token = new AppRoleAuthentication(options, this.client.build()).login();
         if (!(token instanceof LoginToken login) || !login.getLeaseDuration().isPositive() || login.isBatchToken()) {
             throw new IllegalStateException("Expected an AppRole service token with a positive TTL");
         }
-        return new Session(new VaultTemplate(client, () -> token), start, login.getLeaseDuration(), login.isRenewable());
+        return new Session(new VaultTemplate(this.client, () -> token), start, login.getLeaseDuration(), login.isRenewable());
     }
 
     private static String read(Path file) {
@@ -114,24 +114,24 @@ public final class OpenBaoSessions {
     private Session loginWithSecretId(Path file) {
         String secretId = read(file);
         byte[] fingerprint = fingerprint(secretId);
-        var previous = failure;
+        var previous = this.failure;
         if (previous != null && !MessageDigest.isEqual(previous.fingerprint(), fingerprint)) previous = null;
-        if (previous != null && clock.instant().isBefore(previous.retryAt())) {
+        if (previous != null && this.clock.instant().isBefore(previous.retryAt())) {
             throw new LoginDeferredException("OpenBao login deferred for the current SecretID");
         }
         try {
-            var session = authenticate(secretId);
-            failure = null;
+            var session = this.authenticate(secretId);
+            this.failure = null;
             return session;
         } catch (RestClientException ex) {
             int status = ex instanceof RestClientResponseException response ? response.getStatusCode().value() : 0;
             if (status == 400 || status == 401 || status == 403) {
-                failure = new LoginFailure(fingerprint, Instant.MAX, 0);
+                this.failure = new LoginFailure(fingerprint, Instant.MAX, 0);
                 log.debug("OpenBao login rejected (HTTP {}), waiting for a different SecretID", status);
                 throw ex;
             }
             int delay = previous == null ? 5 : Math.min(60, previous.delaySeconds() * 2);
-            failure = new LoginFailure(fingerprint, clock.instant().plusSeconds(delay), delay);
+            this.failure = new LoginFailure(fingerprint, this.clock.instant().plusSeconds(delay), delay);
             log.debug("OpenBao login retry deferred for {}s", delay);
             throw ex;
         }
@@ -147,9 +147,9 @@ public final class OpenBaoSessions {
 
     // Spring Vault's LoginToken discards the login metadata needed for SecretID rotation.
     private Session authenticate(String secretId) {
-        Instant start = clock.instant();
-        var response = client.build().postForObject("auth/approle/login",
-                Map.of("role_id", role, "secret_id", secretId), VaultResponse.class);
+        Instant start = this.clock.instant();
+        var response = this.client.build().postForObject("auth/approle/login",
+                Map.of("role_id", this.role, "secret_id", secretId), VaultResponse.class);
         var auth = response == null ? null : response.getAuth();
         if (auth == null || !"service".equals(auth.get("token_type"))
                 || !(auth.get("lease_duration") instanceof Number ttl) || ttl.longValue() <= 0) {
@@ -158,7 +158,7 @@ public final class OpenBaoSessions {
         var token = VaultToken.of(required(auth, "client_token"));
         String roleName = auth.get("metadata") instanceof Map<?, ?> metadata
                 && metadata.get("role_name") instanceof String name ? name : null;
-        return new Session(new VaultTemplate(client, () -> token), start, Duration.ofSeconds(ttl.longValue()),
+        return new Session(new VaultTemplate(this.client, () -> token), start, Duration.ofSeconds(ttl.longValue()),
                 Boolean.TRUE.equals(auth.get("renewable")), roleName);
     }
 
@@ -181,46 +181,46 @@ public final class OpenBaoSessions {
         private Session(VaultOperations vault, Instant issued, Duration ttl, boolean renewable, @Nullable String roleName) {
             this.vault = vault;
             this.roleName = roleName;
-            schedule(issued, ttl, renewable);
+            this.schedule(issued, ttl, renewable);
         }
 
         private void schedule(Instant issued, Duration ttl, boolean renewable) {
             this.renewable = renewable;
-            expires = issued.plus(ttl);
-            renewAt = issued.plus(ttl.dividedBy(2));
-            retryUntil = expires.minus(ttl.dividedBy(4));
+            this.expires = issued.plus(ttl);
+            this.renewAt = issued.plus(ttl.dividedBy(2));
+            this.retryUntil = this.expires.minus(ttl.dividedBy(4));
         }
 
         public boolean needsReplacement(Instant now) {
-            if (now.isBefore(renewAt)) return false;
-            if (!renewable || !now.isBefore(expires)) return true;
+            if (now.isBefore(this.renewAt)) return false;
+            if (!this.renewable || !now.isBefore(this.expires)) return true;
             try {
-                var response = vault.write("auth/token/renew-self", Map.of());
+                var response = this.vault.write("auth/token/renew-self", Map.of());
                 var auth = response == null ? null : response.getAuth();
                 if (auth == null || !(auth.get("lease_duration") instanceof Number ttl) || ttl.longValue() <= 0) {
                     throw new IllegalStateException("Missing renewal TTL");
                 }
                 var duration = Duration.ofSeconds(ttl.longValue());
-                if (renewalFailures != null) {
-                    renewalFailures.recovered(now, log, "OpenBao session renewal");
-                    renewalFailures = null;
+                if (this.renewalFailures != null) {
+                    this.renewalFailures.recovered(now, log, "OpenBao session renewal");
+                    this.renewalFailures = null;
                 }
                 // A max-TTL cap can return success without extending the session.
-                if (!now.plus(duration).isAfter(expires)) {
-                    renewable = false;
+                if (!now.plus(duration).isAfter(this.expires)) {
+                    this.renewable = false;
                     return true;
                 }
-                schedule(now, duration, Boolean.TRUE.equals(auth.get("renewable")));
+                this.schedule(now, duration, Boolean.TRUE.equals(auth.get("renewable")));
                 return false;
             } catch (RuntimeException failure) {
-                renewalFailures = FailureWindow.record(renewalFailures, now, log, "OpenBao session renewal",
+                this.renewalFailures = FailureWindow.record(this.renewalFailures, now, log, "OpenBao session renewal",
                         "Check OpenBao availability and renewal permissions");
-                return !now.isBefore(retryUntil);
+                return !now.isBefore(this.retryUntil);
             }
         }
 
         public void revoke() {
-            vault.write("auth/token/revoke-self", Map.of());
+            this.vault.write("auth/token/revoke-self", Map.of());
         }
     }
 

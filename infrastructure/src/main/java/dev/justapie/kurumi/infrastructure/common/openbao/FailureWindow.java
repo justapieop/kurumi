@@ -16,7 +16,7 @@ record FailureWindow(Instant started, long attempts) {
     }
 
     void recovered(Instant now, Logger log, String operation) {
-        log.info("{} recovered after {} failed attempts in {} ms", operation, attempts,
-                Math.max(0, Duration.between(started, now).toMillis()));
+        log.info("{} recovered after {} failed attempts in {} ms", operation, this.attempts,
+                Math.max(0, Duration.between(this.started, now).toMillis()));
     }
 }

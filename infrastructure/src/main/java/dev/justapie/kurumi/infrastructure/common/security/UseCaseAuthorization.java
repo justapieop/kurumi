@@ -78,7 +78,7 @@ public final class UseCaseAuthorization {
                 return GRANTED;
             }
             AccessPolicy policy = policies.get(method);
-            var decision = policy == null ? DENIED : authorize(authentication, policy);
+            var decision = policy == null ? DENIED : this.authorize(authentication, policy);
             if (!decision.isGranted()) {
                 var reason = decision instanceof UseCaseAccessDeniedException denied
                         ? denied.reason().name() : "MISSING_POLICY";
@@ -106,7 +106,7 @@ public final class UseCaseAuthorization {
         } catch (AuthenticationCredentialsNotFoundException exception) {
             return new UseCaseAccessDeniedException(AUTHENTICATION_REQUIRED);
         }
-        if (!trustResolver.isAuthenticated(caller)) {
+        if (!this.trustResolver.isAuthenticated(caller)) {
             return new UseCaseAccessDeniedException(AUTHENTICATION_REQUIRED);
         }
 
@@ -144,8 +144,8 @@ public final class UseCaseAuthorization {
         private final Map<Permission, Boolean> decisions = new EnumMap<>(Permission.class);
 
         private synchronized boolean hasPermission(Permission permission) {
-            return decisions.computeIfAbsent(permission,
-                    required -> role.filter(value -> value.hasPermission(required)).isPresent());
+            return this.decisions.computeIfAbsent(permission,
+                    required -> this.role.filter(value -> value.hasPermission(required)).isPresent());
         }
     }
 }

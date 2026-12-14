@@ -49,66 +49,66 @@ class AppRoleRecoveryTest {
 
     @BeforeEach
     void start() throws Exception {
-        secret = Files.writeString(directory.resolve("secret"), "original");
-        redisWrapper = directory.resolve("redis-wrap");
-        bao = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        bao.createContext("/v1/", this::respond);
-        bao.start();
+        this.secret = Files.writeString(this.directory.resolve("secret"), "original");
+        this.redisWrapper = this.directory.resolve("redis-wrap");
+        this.bao = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        this.bao.createContext("/v1/", this::respond);
+        this.bao.start();
         var configured = new ProductionConnections().openBaoSessions(new DefaultResourceLoader(),
-                "127.0.0.1", bao.getAddress().getPort(), "http", "", "role", directory.resolve("wrap"), secret.toString());
+                "127.0.0.1", this.bao.getAddress().getPort(), "http", "", "role", this.directory.resolve("wrap"), this.secret.toString());
         var clock = mock(Clock.class);
-        when(clock.instant()).thenAnswer(call -> now.get());
-        sessions = new OpenBaoSessions(configured.client(), "role", directory.resolve("wrap"), clock, secret);
+        when(clock.instant()).thenAnswer(call -> this.now.get());
+        this.sessions = new OpenBaoSessions(configured.client(), "role", this.directory.resolve("wrap"), clock, this.secret);
     }
 
     @AfterEach
     void stop() {
-        bao.stop(0);
+        this.bao.stop(0);
     }
 
     @Test
     void simultaneousPoolRefreshesRejectOnceAndRecoverAfterInternalRotation() throws Exception {
         var url = "jdbc:h2:mem:" + UUID.randomUUID();
         try (var redis = new RedisRotationTest.RedisEndpoint();
-             var database = new RotatingDataSource(sessions::login, vault -> {
+             var database = new RotatingDataSource(this.sessions::login, vault -> {
                  var config = new HikariConfig();
                  config.setJdbcUrl(url);
                  config.setMaximumPoolSize(2);
                  return config;
-             }, vault -> "pg", sessions.clock());
-             var cache = new RotatingRedisConnectionFactory(() -> sessions.login(redisWrapper),
+             }, vault -> "pg", this.sessions.clock());
+             var cache = new RotatingRedisConnectionFactory(() -> this.sessions.login(this.redisWrapper),
                      (vault, credentials) -> new RedisConnections("127.0.0.1", redis.port(), 0, false, Duration.ofSeconds(5))
                              .factory(credentials.getUser(), credentials.getPassword()),
-                     vault -> "redis", sessions.clock());
+                     vault -> "redis", this.sessions.clock());
              var jdbc = database.getConnection();
              var jedis = cache.getConnection();
              var workers = Executors.newFixedThreadPool(2)) {
-            assertEquals(2, attempts.get());
-            now.set(Instant.EPOCH.plusSeconds(30));
-            failureStatus = 400;
+            assertEquals(2, this.attempts.get());
+            this.now.set(Instant.EPOCH.plusSeconds(30));
+            this.failureStatus = 400;
             var start = new CyclicBarrier(2);
             var pg = workers.submit(() -> { start.await(5, TimeUnit.SECONDS); database.refresh(); return null; });
             var rs = workers.submit(() -> { start.await(5, TimeUnit.SECONDS); cache.refresh(); return null; });
             pg.get(10, TimeUnit.SECONDS);
             rs.get(10, TimeUnit.SECONDS);
             for (int i = 0; i < 10; i++) {
-                now.updateAndGet(time -> time.plusSeconds(5));
+                this.now.updateAndGet(time -> time.plusSeconds(5));
                 database.refresh();
                 cache.refresh();
             }
-            assertEquals(3, attempts.get());
-            assertEquals(1, postgresLeases.get());
-            assertEquals(1, redisLeases.get());
+            assertEquals(3, this.attempts.get());
+            assertEquals(1, this.postgresLeases.get());
+            assertEquals(1, this.redisLeases.get());
             assertTrue(jdbc.isValid(2));
             assertEquals("PONG", jedis.ping());
 
-            new SecretIdRotation(database, sessions).refresh();
-            assertEquals("replacement", Files.readString(secret));
+            new SecretIdRotation(database, this.sessions).refresh();
+            assertEquals("replacement", Files.readString(this.secret));
             database.refresh();
             cache.refresh();
-            assertEquals(5, attempts.get());
-            assertEquals(2, postgresLeases.get());
-            assertEquals(2, redisLeases.get());
+            assertEquals(5, this.attempts.get());
+            assertEquals(2, this.postgresLeases.get());
+            assertEquals(2, this.redisLeases.get());
             assertTrue(jdbc.isValid(2));
             assertEquals("PONG", jedis.ping());
         }
@@ -116,66 +116,66 @@ class AppRoleRecoveryTest {
 
     @Test
     void wrappedLoginFailureOnlyClearsWhenThatPoolRecovers() throws IOException {
-        var wrapper = Files.writeString(directory.resolve("wrap"), "pg-wrapper");
-        var wrapped = new OpenBaoSessions(sessions.client(), "role", wrapper, sessions.clock(), null);
-        var failure = assertThrows(OpenBaoSessions.LoginDeferredException.class, () -> wrapped.login(redisWrapper));
-        assertFalse(failure.getMessage().contains(redisWrapper.toString()));
+        var wrapper = Files.writeString(this.directory.resolve("wrap"), "pg-wrapper");
+        var wrapped = new OpenBaoSessions(this.sessions.client(), "role", wrapper, this.sessions.clock(), null);
+        var failure = assertThrows(OpenBaoSessions.LoginDeferredException.class, () -> wrapped.login(this.redisWrapper));
+        assertFalse(failure.getMessage().contains(this.redisWrapper.toString()));
         assertNull(failure.getCause());
         wrapped.login().revoke();
         assertTrue(wrapped.authenticationFailed());
-        Files.writeString(redisWrapper, "redis-wrapper");
-        wrapped.login(redisWrapper).revoke();
+        Files.writeString(this.redisWrapper, "redis-wrapper");
+        wrapped.login(this.redisWrapper).revoke();
         assertFalse(wrapped.authenticationFailed());
     }
 
     @ParameterizedTest
     @ValueSource(ints = {400, 401, 403})
     void onlyChangedContentResumesLogins(int status) throws Exception {
-        var health = new OpenBaoHealth().openBaoCredentials(sessions, mock(SecretIdRotation.class));
+        var health = new OpenBaoHealth().openBaoCredentials(this.sessions, mock(SecretIdRotation.class));
         var auth = (HealthIndicator) health.getContributor("authentication");
-        failureStatus = status;
-        assertThrows(OpenBaoSessions.LoginDeferredException.class, () -> sessions.login(redisWrapper));
+        this.failureStatus = status;
+        assertThrows(OpenBaoSessions.LoginDeferredException.class, () -> this.sessions.login(this.redisWrapper));
         assertEquals(Status.DOWN, auth.health().getStatus());
         assertTrue(auth.health().getDetails().isEmpty());
-        now.set(Instant.EPOCH.plusSeconds(3600));
-        Files.writeString(secret, "original\r\n");
-        assertThrows(OpenBaoSessions.LoginDeferredException.class, () -> sessions.login());
-        assertEquals(1, attempts.get());
-        var replacement = Files.writeString(directory.resolve("next"), "replacement");
-        Files.move(replacement, secret, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        sessions.login().revoke();
+        this.now.set(Instant.EPOCH.plusSeconds(3600));
+        Files.writeString(this.secret, "original\r\n");
+        assertThrows(OpenBaoSessions.LoginDeferredException.class, () -> this.sessions.login());
+        assertEquals(1, this.attempts.get());
+        var replacement = Files.writeString(this.directory.resolve("next"), "replacement");
+        Files.move(replacement, this.secret, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        this.sessions.login().revoke();
         assertEquals(Status.UP, auth.health().getStatus());
-        sessions.login(redisWrapper).revoke();
-        assertEquals(3, attempts.get());
+        this.sessions.login(this.redisWrapper).revoke();
+        assertEquals(3, this.attempts.get());
     }
 
     @ParameterizedTest
     @ValueSource(ints = {429, 503})
     @CaptureServiceLogs
     void transientFailureBackoffIsSharedBoundedAndResetBySuccess(int status, CapturedOutput output) {
-        failureStatus = status;
+        this.failureStatus = status;
         for (int delay : new int[]{5, 10, 20, 40, 60, 60}) {
-            var error = assertThrows(OpenBaoSessions.LoginDeferredException.class, () -> sessions.login());
+            var error = assertThrows(OpenBaoSessions.LoginDeferredException.class, () -> this.sessions.login());
             assertNull(error.getCause());
             assertFalse(error.getMessage().contains("private-response"));
-            assertTrue(sessions.authenticationFailed());
-            now.updateAndGet(time -> time.plusSeconds(delay - 1));
-            assertThrows(OpenBaoSessions.LoginDeferredException.class, () -> sessions.login(redisWrapper));
-            now.updateAndGet(time -> time.plusSeconds(1));
+            assertTrue(this.sessions.authenticationFailed());
+            this.now.updateAndGet(time -> time.plusSeconds(delay - 1));
+            assertThrows(OpenBaoSessions.LoginDeferredException.class, () -> this.sessions.login(this.redisWrapper));
+            this.now.updateAndGet(time -> time.plusSeconds(1));
         }
-        assertEquals(6, attempts.get());
-        failureStatus = 0;
-        sessions.login(redisWrapper).revoke();
-        assertFalse(sessions.authenticationFailed());
+        assertEquals(6, this.attempts.get());
+        this.failureStatus = 0;
+        this.sessions.login(this.redisWrapper).revoke();
+        assertFalse(this.sessions.authenticationFailed());
         assertEquals(1, output.getAll().lines().filter(line -> line.contains("OpenBao AppRole login failed")).count());
         assertTrue(output.getAll().contains("OpenBao AppRole login recovered after 6 failed attempts in 195000 ms"));
         assertFalse(output.getAll().contains("private-response"));
-        failureStatus = status;
-        assertThrows(OpenBaoSessions.LoginDeferredException.class, () -> sessions.login());
-        now.updateAndGet(time -> time.plusSeconds(5));
-        failureStatus = 0;
-        sessions.login(redisWrapper).revoke();
-        assertEquals(9, attempts.get());
+        this.failureStatus = status;
+        assertThrows(OpenBaoSessions.LoginDeferredException.class, () -> this.sessions.login());
+        this.now.updateAndGet(time -> time.plusSeconds(5));
+        this.failureStatus = 0;
+        this.sessions.login(this.redisWrapper).revoke();
+        assertEquals(9, this.attempts.get());
     }
 
     private void respond(HttpExchange exchange) throws IOException {
@@ -185,9 +185,9 @@ class AppRoleRecoveryTest {
         switch (exchange.getRequestURI().getPath()) {
             case "/v1/sys/wrapping/unwrap" -> json = "{\"data\":{\"secret_id\":\"unwrapped\"}}";
             case "/v1/auth/approle/login" -> {
-                int id = attempts.incrementAndGet();
-                if (failureStatus != 0 && !body.contains("replacement")) {
-                    status = failureStatus;
+                int id = this.attempts.incrementAndGet();
+                if (this.failureStatus != 0 && !body.contains("replacement")) {
+                    status = this.failureStatus;
                     json = "{\"errors\":[\"private-response\"]}";
                 } else {
                     json = """
@@ -200,13 +200,13 @@ class AppRoleRecoveryTest {
                     {"data":{"secret_id_ttl":600,"secret_id_num_uses":100,"secret_id":"replacement"}}
                     """;
             case "/v1/database/creds/pg" -> {
-                postgresLeases.incrementAndGet();
+                this.postgresLeases.incrementAndGet();
                 json = """
                         {"lease_id":"pg","lease_duration":60,"data":{"username":"sa","password":"pw"}}
                         """;
             }
             case "/v1/database/creds/redis" -> {
-                redisLeases.incrementAndGet();
+                this.redisLeases.incrementAndGet();
                 json = """
                         {"lease_id":"redis","lease_duration":60,"data":{"username":"kurumi-old","password":"old"}}
                         """;

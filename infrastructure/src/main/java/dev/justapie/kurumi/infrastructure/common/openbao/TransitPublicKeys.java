@@ -33,29 +33,29 @@ public final class TransitPublicKeys {
     }
 
     public synchronized PublicKey find(String id) {
-        if (!kid.matcher(id).matches()) return null;
-        Instant now = clock.instant();
-        if (!now.isBefore(refreshAt)) {
-            refresh(now, false);
-        } else if (!keys.containsKey(id) && !keys.isEmpty() && !refreshedOnMiss) {
+        if (!this.kid.matcher(id).matches()) return null;
+        Instant now = this.clock.instant();
+        if (!now.isBefore(this.refreshAt)) {
+            this.refresh(now, false);
+        } else if (!this.keys.containsKey(id) && !this.keys.isEmpty() && !this.refreshedOnMiss) {
             // A peer may already be signing with a new version. Bound extra reads for unknown kids.
-            refresh(now, true);
+            this.refresh(now, true);
         }
-        return keys.get(id);
+        return this.keys.get(id);
     }
 
     public synchronized int latestSigningVersion() {
-        Instant now = clock.instant();
-        if (!now.isBefore(refreshAt)) refresh(now, false);
-        if (keys.isEmpty()) throw new JwtException("No usable Transit signing version");
-        return latestVersion;
+        Instant now = this.clock.instant();
+        if (!now.isBefore(this.refreshAt)) this.refresh(now, false);
+        if (this.keys.isEmpty()) throw new JwtException("No usable Transit signing version");
+        return this.latestVersion;
     }
 
     private void refresh(Instant now, boolean onMiss) {
-        refreshAt = now.plusSeconds(5);
-        refreshedOnMiss = onMiss;
-        keys = Map.of();
-        var response = sessions.withVault(vault -> vault.read("transit/keys/" + name));
+        this.refreshAt = now.plusSeconds(5);
+        this.refreshedOnMiss = onMiss;
+        this.keys = Map.of();
+        var response = this.sessions.withVault(vault -> vault.read("transit/keys/" + this.name));
         if (response == null) throw new JwtException("Missing Transit key metadata");
         var metadata = response.getRequiredData();
         if (!"mldsa-65".equals(metadata.get("type")) || !(metadata.get("keys") instanceof Map<?, ?> versions)) {
@@ -69,17 +69,17 @@ public final class TransitPublicKeys {
             if (!(entry.getValue() instanceof Map<?, ?> details) || !(details.get("public_key") instanceof String raw)) {
                 throw new JwtException("Missing versioned Transit public key");
             }
-            loaded.put(name + ":v" + version, decode(raw));
+            loaded.put(this.name + ":v" + version, decode(raw));
         }
         if (!(metadata.get("latest_version") instanceof Number latest) || latest.intValue() < 1
-                || !loaded.containsKey(name + ":v" + latest.intValue())) {
+                || !loaded.containsKey(this.name + ":v" + latest.intValue())) {
             throw new JwtException("Missing latest Transit signing key");
         }
-        keys = Map.copyOf(loaded);
-        if (latestVersion != 0 && latestVersion != latest.intValue()) {
-            log.info("OpenBao Transit signing key version changed from {} to {}", latestVersion, latest.intValue());
+        this.keys = Map.copyOf(loaded);
+        if (this.latestVersion != 0 && this.latestVersion != latest.intValue()) {
+            log.info("OpenBao Transit signing key version changed from {} to {}", this.latestVersion, latest.intValue());
         }
-        latestVersion = latest.intValue();
+        this.latestVersion = latest.intValue();
     }
 
     private static PublicKey decode(String encoded) {

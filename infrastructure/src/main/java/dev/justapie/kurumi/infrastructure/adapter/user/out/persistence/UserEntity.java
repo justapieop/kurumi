@@ -34,6 +34,6 @@ public class UserEntity {
 
     public User toDomain() throws InvalidUserParameter {
         // Preserve suspensions in legacy rows even when the two columns disagree.
-        return User.restore(id, createdAt, suspended ? UserState.SUSPENDED : state);
+        return User.restore(this.id, this.createdAt, this.suspended ? UserState.SUSPENDED : this.state);
     }
 }
