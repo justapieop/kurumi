@@ -11,7 +11,6 @@ import java.util.Set;
 import java.util.function.Function;
 import org.springframework.security.oauth2.jwt.*;
 
-/** Adapts Nimbus JOSE to the Java 25 implementation of RFC 9964. */
 public final class MlDsa {
     public static final JWSAlgorithm ALG = new JWSAlgorithm("ML-DSA-65");
 
@@ -80,7 +79,7 @@ public final class MlDsa {
             return key == null ? List.of() : List.of(key);
         });
         processor.setJWSVerifierFactory(new Verifiers());
-        processor.setJWTClaimsSetVerifier((claims, context) -> {}); // Spring validators below own claim validation.
+        processor.setJWTClaimsSetVerifier((claims, context) -> {});
         var decoder = new NimbusJwtDecoder(processor);
         var time = new JwtTimestampValidator();
         time.setAllowEmptyExpiryClaim(false);

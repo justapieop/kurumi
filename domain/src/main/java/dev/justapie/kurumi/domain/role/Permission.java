@@ -10,7 +10,7 @@ public enum Permission {
     RoleModify;
 
     public Set<Permission> prerequisites() {
-        return switch (this) { // TODO: Expand this later
+        return switch (this) {
             case Super -> Set.of();
             case RoleCreate, RoleDelete, RoleModify -> Set.of(RoleRead);
             default -> Set.of();

@@ -59,28 +59,24 @@ public final class OpenBaoSessions {
 
     public Session login(Path wrappingTokenFile) {
         if (this.secretFile == null) return this.trackedLogin(wrappingTokenFile);
-        // Publish the outcome before the next pool can attempt the shared SecretID.
         synchronized (this) {
             return this.trackedLogin(this.secretFile);
         }
     }
 
     private Session trackedLogin(Path file) {
-        // A successful wrapped login for one pool must not clear the other pool's failure.
         try {
             var session = this.secretFile == null ? this.loginWrapped(file) : this.loginWithSecretId(file);
             var previous = this.failedLogins.remove(file);
             if (previous != null) previous.recovered(this.clock.instant(), log, "OpenBao AppRole login");
             return session;
         } catch (LoginDeferredException deferred) {
-            // No login request was made on this poll.
             throw deferred;
         } catch (RuntimeException ex) {
             boolean rejected = this.failure != null && this.failure.retryAt().equals(Instant.MAX);
             this.failedLogins.compute(file, (ignored, previous) -> FailureWindow.record(
                     previous, this.clock.instant(), log, "OpenBao AppRole login",
                     rejected ? "Waiting for a different SecretID" : "Check login file and OpenBao availability"));
-            // Spring may print this exception during startup. Discard file paths and server responses.
             throw new LoginDeferredException(rejected
                     ? "OpenBao rejected AppRole login, replace the SecretID file"
                     : "OpenBao AppRole login failed");
@@ -109,8 +105,6 @@ public final class OpenBaoSessions {
         }
     }
 
-    // Both pools share this bean. Read inside the lock so a waiting pool sees any replacement
-    // and cannot race the first pool's rejection. Existing sessions never take this lock.
     private Session loginWithSecretId(Path file) {
         String secretId = read(file);
         byte[] fingerprint = fingerprint(secretId);
@@ -145,7 +139,6 @@ public final class OpenBaoSessions {
         }
     }
 
-    // Spring Vault's LoginToken discards the login metadata needed for SecretID rotation.
     private Session authenticate(String secretId) {
         Instant start = this.clock.instant();
         var response = this.client.build().postForObject("auth/approle/login",
@@ -162,7 +155,6 @@ public final class OpenBaoSessions {
                 Boolean.TRUE.equals(auth.get("renewable")), roleName);
     }
 
-    // Owned by one pool generation. Only its synchronized refresh loop mutates the deadlines.
     @Slf4j
     @Accessors(fluent = true)
     public static final class Session {
@@ -205,7 +197,6 @@ public final class OpenBaoSessions {
                     this.renewalFailures.recovered(now, log, "OpenBao session renewal");
                     this.renewalFailures = null;
                 }
-                // A max-TTL cap can return success without extending the session.
                 if (!now.plus(duration).isAfter(this.expires)) {
                     this.renewable = false;
                     return true;

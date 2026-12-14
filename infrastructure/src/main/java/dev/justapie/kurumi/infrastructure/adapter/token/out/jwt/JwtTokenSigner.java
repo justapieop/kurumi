@@ -31,7 +31,6 @@ public final class JwtTokenSigner implements TokenSigner {
 
     @Override
     public String sign(String data) {
-        // Resolve once so the header and signature use the same key across rotations.
         var key = this.currentKey.get();
         var header = new JWSHeader.Builder(MlDsa.ALG).type(JOSEObjectType.JWT).keyID(key.id()).build();
         Instant now = Instant.now();

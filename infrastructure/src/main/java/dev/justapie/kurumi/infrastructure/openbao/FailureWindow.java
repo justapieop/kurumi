@@ -5,7 +5,6 @@ import java.time.Instant;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 
-// Only fixed operation labels and counters are retained, never an exception or a response body.
 record FailureWindow(Instant started, long attempts) {
     static FailureWindow record(@Nullable FailureWindow previous, Instant now, Logger log, String operation, String action) {
         if (previous == null) {

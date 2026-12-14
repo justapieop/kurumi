@@ -212,7 +212,7 @@ public class DatabaseRotationTest {
                         assertEquals(0, issued.get());
                         assertFalse(Files.exists(secret));
                     }
-                    now.set(Instant.EPOCH.plusSeconds(31)); // Parent token expires before the database lease.
+                    now.set(Instant.EPOCH.plusSeconds(31));
                     if (reusable) {
                         source.refresh();
                         now.set(Instant.EPOCH.plusSeconds(70));
@@ -224,7 +224,7 @@ public class DatabaseRotationTest {
                         assertEquals(1, loginCount.get());
                         now.set(Instant.EPOCH.plusSeconds(90));
                     } else Files.writeString(wrapper, "wrap-2");
-                    source.refresh(); // user2 is deliberately absent in the database.
+                    source.refresh();
                     assertEquals(List.of("session-2"), revoked);
                     assertThat(output.getAll()).contains("Pool test-pg#1 remains active")
                             .doesNotContain("PostgreSQL credentials rotated");
@@ -256,7 +256,6 @@ public class DatabaseRotationTest {
                     "test-pg - Shutdown initiated", "Closing PostgreSQL pool test-pg#2 during data source shutdown")
                     .doesNotContain("bootstrap-value", "replacement-3", "session-1");
             if (reusable) {
-                // Fresh application state and the Redis login path need no wrapper.
                 configured.login(directory.resolve("missing-redis-wrapper")).revoke();
                 assertEquals(4, loginCount.get());
                 assertFalse(Files.exists(wrapper));

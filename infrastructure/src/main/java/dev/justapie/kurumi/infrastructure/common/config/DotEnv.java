@@ -35,7 +35,6 @@ public final class DotEnv implements EnvironmentPostProcessor, Ordered {
         try {
             dotenv = Dotenv.configure().directory(file.getParent().toString()).filename(file.getFileName().toString()).load();
         } catch (DotenvException e) {
-            // The parser can include the full input line in its exception.
             throw new IllegalArgumentException("Cannot parse .env. Use KEY=value syntax and see .env.example for supported inputs.");
         }
         for (var entry : dotenv.entries(Dotenv.Filter.DECLARED_IN_ENV_FILE)) {

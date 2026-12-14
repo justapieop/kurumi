@@ -95,7 +95,6 @@ public final class RotatingDataSource extends AbstractDataSource implements Auto
             var leaseEnd = issued.plusSeconds(secret.getLeaseDuration());
             var rotateAt = issued.plus(Duration.between(issued, leaseEnd).dividedBy(2));
             if (!rotateAt.isAfter(this.clock.instant()) || !session.expires().isAfter(this.clock.instant())) throw new SQLException("Insufficient database lease lifetime");
-            // Hikari generates unique default names, but a configured name can repeat across rotations.
             this.generationNumber++;
             var name = customName ? pool.getPoolName() + "#" + this.generationNumber : pool.getPoolName();
             return new Generation(name, pool, session, rotateAt);

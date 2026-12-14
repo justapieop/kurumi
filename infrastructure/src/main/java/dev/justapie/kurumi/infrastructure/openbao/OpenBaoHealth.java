@@ -13,7 +13,6 @@ import org.springframework.context.annotation.Profile;
 public class OpenBaoHealth {
     @Bean
     public CompositeHealthContributor openBaoCredentials(OpenBaoSessions sessions, SecretIdRotation rotation) {
-        // Probes only observe local state. Never take a refresh lock or consume a login or lease.
         var checks = new LinkedHashMap<String, HealthIndicator>();
         checks.put("authentication", () -> sessions.authenticationFailed() ? Health.down().build() : Health.up().build());
         if (sessions.secretFile() != null) {

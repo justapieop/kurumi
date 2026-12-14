@@ -113,7 +113,6 @@ public class RedisRotationTest {
         return response;
     }
 
-    // Minimal RESP endpoint to exercise the actual Jedis authentication and reconnect paths.
     public static final class RedisEndpoint implements AutoCloseable {
         private final ServerSocket server;
         private final Map<String, String> credentials = new ConcurrentHashMap<>(Map.of("kurumi-old", "old", "kurumi-new", "new"));
@@ -140,7 +139,6 @@ public class RedisRotationTest {
         public int port() { return this.server.getLocalPort(); }
 
         private void serve(Socket socket) {
-            // ISO-8859-1 maps each RESP payload byte to one char, including serialized cache values.
             try (socket; var in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.ISO_8859_1));
                  var out = new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.ISO_8859_1)) {
                 String authenticatedUser = null;
@@ -189,7 +187,6 @@ public class RedisRotationTest {
                     out.flush();
                 }
             } catch (IOException ex) {
-                // Jedis can disconnect immediately after a rejected login.
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
             }

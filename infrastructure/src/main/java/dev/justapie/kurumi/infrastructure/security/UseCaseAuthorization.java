@@ -40,11 +40,6 @@ public final class UseCaseAuthorization {
     private static final AuthorizationDecision DENIED = new AuthorizationDecision(false);
     private final AuthenticationTrustResolver trustResolver = new AuthenticationTrustResolverImpl();
 
-    /**
-     * Trusted entry adapters call this after authenticating the caller and resolving their role.
-     * An empty role represents an authenticated caller without an assigned role.
-     * Permission decisions are reused until the operation exits.
-     */
     public <T, X extends Throwable> T executeAsAuthenticated(
             Optional<Role> role, ScopedValue.CallableOp<T, X> operation) throws X {
         var previous = SecurityContextHolder.getContext();
@@ -137,7 +132,6 @@ public final class UseCaseAuthorization {
         }
     }
 
-    /** The role resolved by the trusted authentication adapter for the current request. */
     @RequiredArgsConstructor
     public static final class KurumiPrincipal {
         @NonNull private final Optional<Role> role;

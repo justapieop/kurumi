@@ -63,7 +63,6 @@ public class ProductionConnections {
         };
         var endpoint = VaultEndpoint.create(host, port);
         endpoint.setScheme(scheme);
-        // HttpClient otherwise repeats even POSTs on 429/503 before the shared login backoff sees them.
         var http = ClientHttpRequestFactoryFactory.HttpComponents.getHttpClientBuilder(new ClientOptions(), ssl)
                 .setRetryStrategy(new DefaultHttpRequestRetryStrategy() {
                     @Override

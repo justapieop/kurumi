@@ -9,7 +9,6 @@ import org.springframework.boot.logging.LogLevel;
 import org.springframework.boot.logging.LoggingSystem;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 
-/** Isolate INFO assertions from profile settings left by earlier Spring contexts in this JVM. */
 @Retention(RetentionPolicy.RUNTIME)
 @ExtendWith({OutputCaptureExtension.class, CaptureServiceLogs.Levels.class})
 public @interface CaptureServiceLogs {

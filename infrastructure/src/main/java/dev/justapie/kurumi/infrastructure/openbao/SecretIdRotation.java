@@ -75,7 +75,6 @@ public final class SecretIdRotation {
         }
         var rolePath = "auth/approle/role/" + roleName;
         var vault = session.vault();
-        // Avoid repeatedly creating unusable or non-expiring credentials on a misconfigured role.
         var role = vault.read(rolePath);
         if (role == null) throw new IllegalStateException("Missing AppRole configuration");
         lifetime(role.getRequiredData());

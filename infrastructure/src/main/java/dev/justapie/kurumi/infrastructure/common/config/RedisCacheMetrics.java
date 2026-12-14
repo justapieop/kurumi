@@ -12,7 +12,6 @@ import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.cache.Cache;
 import org.springframework.data.redis.cache.RedisCacheWriter;
 
-/** Instrument the synchronous writer so dynamic cache names, keys and payloads never become tags. */
 @Slf4j
 @RequiredArgsConstructor
 final class RedisCacheMetrics implements MethodInterceptor {
@@ -37,7 +36,6 @@ final class RedisCacheMetrics implements MethodInterceptor {
         };
         if (operation == null) return invocation.proceed();
 
-        // A synchronized cache read returns the loaded value even on a miss.
         var args = invocation.getArguments();
         var loaded = new AtomicBoolean();
         if (operation.equals("get") && args.length > 2 && args[2] instanceof Supplier<?> loader) {

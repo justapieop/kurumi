@@ -38,7 +38,6 @@ public final class TransitPublicKeys {
         if (!now.isBefore(this.refreshAt)) {
             this.refresh(now, false);
         } else if (!this.keys.containsKey(id) && !this.keys.isEmpty() && !this.refreshedOnMiss) {
-            // A peer may already be signing with a new version. Bound extra reads for unknown kids.
             this.refresh(now, true);
         }
         return this.keys.get(id);

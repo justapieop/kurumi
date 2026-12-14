@@ -9,7 +9,6 @@ public final class OpenBaoResources {
 
     private @Nullable Names names;
 
-    // Only absence permits fallback. In particular, never turn a denied KV read into a host change.
     public static String url(VaultOperations vault, String path, String field, String fallback) {
         var entry = vault.opsForVersionedKeyValue("kurumi-config").get(path);
         if (entry == null || !entry.hasData() || !entry.getRequiredData().containsKey(field)) return fallback;
@@ -18,7 +17,6 @@ public final class OpenBaoResources {
         throw new IllegalStateException("Invalid " + field + " in kurumi-config/" + path);
     }
 
-    // Reuse the first pool's login. Keep a single KV version for all pools and signing.
     public synchronized Names get(VaultOperations vault) {
         if (this.names == null) {
             var entry = vault.opsForVersionedKeyValue("kurumi-config").get("prod/resources");

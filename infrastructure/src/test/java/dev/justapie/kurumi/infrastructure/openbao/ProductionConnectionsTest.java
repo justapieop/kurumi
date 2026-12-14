@@ -125,7 +125,6 @@ public class ProductionConnectionsTest {
         var clock = mock(Clock.class);
         when(clock.instant()).thenAnswer(call -> time.get());
 
-        // Exercise PEM trust-store setup without contacting an external service.
         var trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
         trust.init((java.security.KeyStore) null);
         var ca = ((X509TrustManager) trust.getTrustManagers()[0]).getAcceptedIssuers()[0];
