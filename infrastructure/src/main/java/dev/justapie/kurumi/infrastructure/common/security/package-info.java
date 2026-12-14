@@ -1,1 +1,0 @@
-package dev.justapie.kurumi.infrastructure.common.security;

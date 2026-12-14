@@ -1,4 +1,4 @@
-package dev.justapie.kurumi.infrastructure.common.openbao;
+package dev.justapie.kurumi.infrastructure.openbao;
 
 import java.nio.file.Files;
 import com.nimbusds.jose.util.Base64URL;
@@ -10,7 +10,7 @@ import org.springframework.security.oauth2.jwt.JwtException;
 import com.nimbusds.jwt.SignedJWT;
 import dev.justapie.kurumi.application.token.ports.out.TokenSigner;
 import dev.justapie.kurumi.infrastructure.common.config.RedisConfiguration;
-import dev.justapie.kurumi.infrastructure.common.security.TokenSigning;
+import dev.justapie.kurumi.infrastructure.security.TokenSigning;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.security.Signature;
 import java.nio.file.Path;

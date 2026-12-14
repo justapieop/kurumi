@@ -1,6 +1,6 @@
-package dev.justapie.kurumi.infrastructure.common.openbao;
+package dev.justapie.kurumi.infrastructure.openbao;
 
-import dev.justapie.kurumi.infrastructure.common.CaptureServiceLogs;
+import dev.justapie.kurumi.infrastructure.CaptureServiceLogs;
 
 import dev.justapie.kurumi.infrastructure.common.config.RedisConfiguration.RedisConnections;
 import java.io.*;

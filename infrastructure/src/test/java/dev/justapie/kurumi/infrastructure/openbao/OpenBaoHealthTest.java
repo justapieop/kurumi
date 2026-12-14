@@ -1,4 +1,4 @@
-package dev.justapie.kurumi.infrastructure.common.openbao;
+package dev.justapie.kurumi.infrastructure.openbao;
 
 import java.net.URI;
 import java.net.http.HttpClient;

@@ -1,4 +1,4 @@
-package dev.justapie.kurumi.infrastructure.common.security;
+package dev.justapie.kurumi.infrastructure.security;
 
 import dev.justapie.kurumi.application.annotations.AllowAnonymous;
 import dev.justapie.kurumi.application.annotations.RequireAuthentication;
@@ -31,8 +31,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
 
-import static dev.justapie.kurumi.infrastructure.common.security.UseCaseAccessDeniedException.Reason.AUTHENTICATION_REQUIRED;
-import static dev.justapie.kurumi.infrastructure.common.security.UseCaseAccessDeniedException.Reason.INSUFFICIENT_PERMISSION;
+import static dev.justapie.kurumi.infrastructure.security.UseCaseAccessDeniedException.Reason.AUTHENTICATION_REQUIRED;
+import static dev.justapie.kurumi.infrastructure.security.UseCaseAccessDeniedException.Reason.INSUFFICIENT_PERMISSION;
 
 @Slf4j(topic = "kurumi.audit.authorization")
 public final class UseCaseAuthorization {

@@ -11,7 +11,7 @@ import dev.justapie.kurumi.application.user.ports.out.UserIdGenerator;
 import dev.justapie.kurumi.application.user.ports.out.UserRepository;
 import dev.justapie.kurumi.application.user.ports.in.CreateUserUseCase;
 import dev.justapie.kurumi.application.user.services.CreateUserService;
-import dev.justapie.kurumi.infrastructure.common.security.UseCaseAuthorization;
+import dev.justapie.kurumi.infrastructure.security.UseCaseAuthorization;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Lazy;

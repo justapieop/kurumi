@@ -1,4 +1,4 @@
-package dev.justapie.kurumi.infrastructure.common.security;
+package dev.justapie.kurumi.infrastructure.security;
 
 import lombok.Getter;
 import lombok.experimental.Accessors;

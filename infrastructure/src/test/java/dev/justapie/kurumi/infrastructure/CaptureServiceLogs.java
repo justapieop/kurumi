@@ -1,4 +1,4 @@
-package dev.justapie.kurumi.infrastructure.common;
+package dev.justapie.kurumi.infrastructure;
 
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;

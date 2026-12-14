@@ -6,8 +6,8 @@ import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import dev.justapie.kurumi.application.token.ports.out.TokenSigner;
-import dev.justapie.kurumi.infrastructure.common.security.MlDsa;
-import dev.justapie.kurumi.infrastructure.common.security.SigningKey;
+import dev.justapie.kurumi.infrastructure.security.MlDsa;
+import dev.justapie.kurumi.infrastructure.security.SigningKey;
 
 import java.time.Duration;
 import java.time.Instant;

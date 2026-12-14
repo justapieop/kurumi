@@ -1,4 +1,4 @@
-package dev.justapie.kurumi.infrastructure.common.openbao;
+package dev.justapie.kurumi.infrastructure.openbao;
 
 import java.util.LinkedHashMap;
 import org.springframework.boot.health.contributor.CompositeHealthContributor;

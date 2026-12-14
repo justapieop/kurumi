@@ -319,7 +319,7 @@ that remains active. Normal application shutdown uses the separate messages
 `during data source shutdown` and `during connection factory shutdown`.
 
 For more detail, pass
-`--logging.level.dev.justapie.kurumi.infrastructure.common.openbao=DEBUG`
+`--logging.level.dev.justapie.kurumi.infrastructure.openbao=DEBUG`
 to the application. This adds preparation, login deferral and next rotation
 messages. For a JSON log collector, Spring Boot supports
 `--logging.structured.format.console=ecs`. These are application arguments,

@@ -1,4 +1,4 @@
-package dev.justapie.kurumi.infrastructure.common.security;
+package dev.justapie.kurumi.infrastructure.security;
 
 import com.nimbusds.jose.util.Base64URL;
 import dev.justapie.kurumi.application.token.ports.out.TokenSigner;

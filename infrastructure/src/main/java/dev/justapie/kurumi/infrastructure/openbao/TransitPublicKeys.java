@@ -1,6 +1,6 @@
-package dev.justapie.kurumi.infrastructure.common.openbao;
+package dev.justapie.kurumi.infrastructure.openbao;
 
-import dev.justapie.kurumi.infrastructure.common.security.MlDsa;
+import dev.justapie.kurumi.infrastructure.security.MlDsa;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.PublicKey;

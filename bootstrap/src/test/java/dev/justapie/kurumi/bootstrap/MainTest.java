@@ -14,11 +14,11 @@ import dev.justapie.kurumi.application.token.ports.in.SignTokenUseCase;
 import dev.justapie.kurumi.domain.role.Permission;
 import dev.justapie.kurumi.domain.role.Role;
 import dev.justapie.kurumi.domain.role.RoleId;
-import dev.justapie.kurumi.infrastructure.common.security.UseCaseAuthorization;
+import dev.justapie.kurumi.infrastructure.security.UseCaseAuthorization;
 import com.nimbusds.jwt.SignedJWT;
 import java.util.BitSet;
 import java.util.Optional;
-import dev.justapie.kurumi.infrastructure.common.security.UseCaseAccessDeniedException;
+import dev.justapie.kurumi.infrastructure.security.UseCaseAccessDeniedException;
 
 import java.net.URI;
 import java.net.http.HttpClient;

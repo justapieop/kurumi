@@ -1,6 +1,6 @@
-package dev.justapie.kurumi.infrastructure.common.security;
+package dev.justapie.kurumi.infrastructure.security;
 
-import dev.justapie.kurumi.infrastructure.common.CaptureServiceLogs;
+import dev.justapie.kurumi.infrastructure.CaptureServiceLogs;
 
 import dev.justapie.kurumi.application.annotations.AllowAnonymous;
 import dev.justapie.kurumi.application.annotations.RequireAuthentication;
@@ -31,8 +31,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
-import static dev.justapie.kurumi.infrastructure.common.security.UseCaseAccessDeniedException.Reason.AUTHENTICATION_REQUIRED;
-import static dev.justapie.kurumi.infrastructure.common.security.UseCaseAccessDeniedException.Reason.INSUFFICIENT_PERMISSION;
+import static dev.justapie.kurumi.infrastructure.security.UseCaseAccessDeniedException.Reason.AUTHENTICATION_REQUIRED;
+import static dev.justapie.kurumi.infrastructure.security.UseCaseAccessDeniedException.Reason.INSUFFICIENT_PERMISSION;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;

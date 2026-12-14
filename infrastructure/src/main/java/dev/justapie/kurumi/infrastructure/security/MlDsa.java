@@ -1,4 +1,4 @@
-package dev.justapie.kurumi.infrastructure.common.security;
+package dev.justapie.kurumi.infrastructure.security;
 
 import com.nimbusds.jose.*;
 import com.nimbusds.jose.crypto.impl.BaseJWSProvider;
