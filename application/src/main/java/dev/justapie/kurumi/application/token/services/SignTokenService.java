@@ -10,6 +10,6 @@ public class SignTokenService implements SignTokenUseCase {
 
     @Override
     public String signToken(String data) {
-        return tokenSigner.sign(data);
+        return this.tokenSigner.sign(data);
     }
 }

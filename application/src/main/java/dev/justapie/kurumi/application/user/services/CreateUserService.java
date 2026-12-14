@@ -14,8 +14,8 @@ public class CreateUserService implements CreateUserUseCase {
 
     @Override
     public User createNewUser() throws InvalidUserParameter {
-        User user = User.create(userIdGenerator.generate());
-        userRepository.save(user);
+        User user = User.create(this.userIdGenerator.generate());
+        this.userRepository.save(user);
         return user;
     }
 }
