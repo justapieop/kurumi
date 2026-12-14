@@ -30,10 +30,10 @@ public class User {
     }
 
     public boolean suspended() {
-        return state == UserState.SUSPENDED;
+        return this.state == UserState.SUSPENDED;
     }
 
     public User setState(UserState newState) throws InvalidUserParameter {
-        return restore(id, createdAt, newState);
+        return restore(this.id, this.createdAt, newState);
     }
 }

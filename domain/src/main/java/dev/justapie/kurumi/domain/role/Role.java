@@ -38,7 +38,7 @@ public class Role {
     }
 
     public BitSet permission() {
-        return (BitSet) permission.clone();
+        return (BitSet) this.permission.clone();
     }
 
     public boolean hasPermission(Permission permission) {
