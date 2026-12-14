@@ -17,7 +17,6 @@ def main():
     root = Path(__file__).resolve().parent.parent
     wrapper = root / ("gradlew.bat" if os.name == "nt" else "gradlew")
     mode = "info" if args.info else "baseline" if args.baseline else "migrate"
-    # Run outside Gradle so the migrator has its own terminal for the hidden password prompt.
     command = [str(wrapper), "-p", "scripts", "--console=plain", "--quiet", "installDist"]
     if os.name != "nt" and not os.access(wrapper, os.X_OK):
         command.insert(0, "sh")

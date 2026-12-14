@@ -8,7 +8,6 @@ import org.flywaydb.core.api.FlywayException;
 import org.flywaydb.core.api.configuration.FluentConfiguration;
 import org.postgresql.ds.PGSimpleDataSource;
 
-/** Standalone Flyway process. Only the PostgreSQL URL can come from local settings. */
 public final class Migrate {
     public static void main(String[] args) {
         var console = System.console();
@@ -35,7 +34,7 @@ public final class Migrate {
                                       Supplier<char[]> readPassword) {
         String label = "PostgreSQL URL (postgresql://host:port/database)";
         if (defaultUrl != null && !defaultUrl.isBlank()) {
-            jdbc(defaultUrl); // Never display a URL containing credentials.
+            jdbc(defaultUrl);
             label += " [" + defaultUrl + "]";
         }
         String input = readLine.apply(label + ": ");
@@ -46,7 +45,6 @@ public final class Migrate {
         char[] password = readPassword.get();
         if (password == null || password.length == 0) throw new IllegalArgumentException("A migration password is required.");
         try {
-            // Flyway's string-based configuration strips whitespace from passwords.
             var connection = new PGSimpleDataSource();
             connection.setUrl(url);
             connection.setUser(user);

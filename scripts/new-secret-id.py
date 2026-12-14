@@ -59,8 +59,6 @@ def connect(config):
 
 
 def restrict_windows_access(path):
-    # Remove inherited grants before writing any secret bytes. Use the SID so
-    # localized usernames and domain names do not affect ACL resolution.
     system = Path(os.environ["SystemRoot"]) / "System32"
     identity = subprocess.check_output([system / "whoami.exe", "/user", "/fo", "csv", "/nh"])
     sid = next(csv.reader([identity.decode("ascii", errors="replace").strip()]))[1]
@@ -108,7 +106,6 @@ def provision(args):
         conn.request(method, path, json.dumps(update or {}) if method == "POST" else None, headers)
         response = conn.getresponse()
         if lookup and response.status in (403, 404):
-            # A listed role can be inaccessible or deleted between requests.
             response.read()
             return {}
         if method == "LIST" and response.status == 403:
@@ -171,7 +168,6 @@ def provision(args):
         if args.set_secret_id_uses is not None and uses not in (1, 2, args.set_secret_id_uses):
             raise ValueError(f"AppRole {role} already allows reuse (secret_id_num_uses={uses}). Omit --set-secret-id-uses.")
         target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        # mkstemp uses mode 0600 on Linux. Set an explicit ACL on Windows.
         fd, temp = tempfile.mkstemp(dir=target.parent)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as output:
