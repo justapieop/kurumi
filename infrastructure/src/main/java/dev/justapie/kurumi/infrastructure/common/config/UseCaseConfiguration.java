@@ -12,15 +12,19 @@ import dev.justapie.kurumi.application.user.ports.out.UserRepository;
 import dev.justapie.kurumi.application.user.ports.in.CreateUserUseCase;
 import dev.justapie.kurumi.application.user.services.CreateUserService;
 import dev.justapie.kurumi.infrastructure.security.UseCaseAuthorization;
+import org.springframework.aop.Advisor;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.transaction.config.TransactionManagementConfigUtils;
 
 @Configuration(proxyBeanMethods = false)
 public class UseCaseConfiguration {
     @Bean
-    public UseCaseAuthorization useCaseAuthorization() {
-        return new UseCaseAuthorization();
+    public UseCaseAuthorization useCaseAuthorization(
+            @Qualifier(TransactionManagementConfigUtils.TRANSACTION_ADVISOR_BEAN_NAME) Advisor transactionAdvisor) {
+        return new UseCaseAuthorization(transactionAdvisor);
     }
 
     @Bean

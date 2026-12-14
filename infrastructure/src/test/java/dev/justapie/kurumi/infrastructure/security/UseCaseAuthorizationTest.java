@@ -8,10 +8,12 @@ import dev.justapie.kurumi.application.annotations.RequirePermission;
 import dev.justapie.kurumi.domain.role.Permission;
 import dev.justapie.kurumi.domain.role.Role;
 import dev.justapie.kurumi.domain.role.RoleId;
+import org.aopalliance.intercept.MethodInterceptor;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
+import org.springframework.aop.support.DefaultPointcutAdvisor;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.beans.factory.BeanCreationException;
 import org.springframework.beans.factory.annotation.AnnotatedBeanDefinition;
@@ -91,7 +93,8 @@ public class UseCaseAuthorizationTest {
         public String execute();
     }
 
-    private final UseCaseAuthorization authorization = new UseCaseAuthorization();
+    private final UseCaseAuthorization authorization = new UseCaseAuthorization(
+            new DefaultPointcutAdvisor((MethodInterceptor) invocation -> invocation.proceed()));
 
     @AfterEach
     public void clearSecurityContext() {

@@ -9,6 +9,7 @@ import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.aopalliance.intercept.MethodInvocation;
+import org.springframework.aop.Advisor;
 import org.springframework.aop.Pointcut;
 import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
@@ -35,10 +36,12 @@ import static dev.justapie.kurumi.infrastructure.security.UseCaseAccessDeniedExc
 import static dev.justapie.kurumi.infrastructure.security.UseCaseAccessDeniedException.Reason.INSUFFICIENT_PERMISSION;
 
 @Slf4j(topic = "kurumi.audit.authorization")
+@RequiredArgsConstructor
 public final class UseCaseAuthorization {
     private static final AuthorizationDecision GRANTED = new AuthorizationDecision(true);
     private static final AuthorizationDecision DENIED = new AuthorizationDecision(false);
     private final AuthenticationTrustResolver trustResolver = new AuthenticationTrustResolverImpl();
+    private final Advisor transactionAdvisor;
 
     public <T, X extends Throwable> T executeAsAuthenticated(
             Optional<Role> role, ScopedValue.CallableOp<T, X> operation) throws X {
@@ -88,6 +91,7 @@ public final class UseCaseAuthorization {
         proxy.setTarget(delegate);
         proxy.setOpaque(true);
         proxy.addAdvisor(new AuthorizationManagerBeforeMethodInterceptor(Pointcut.TRUE, manager));
+        proxy.addAdvisor(this.transactionAdvisor);
         return port.cast(proxy.getProxy(port.getClassLoader()));
     }
 
