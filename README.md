@@ -18,7 +18,9 @@ python scripts/migrate.py
 ```
 
 `--info` lists migrations without applying SQL. [V1](scripts/sql/V1__create_roles_and_users.sql)
-creates `roles` and `users`. Flyway records versions in `flyway_schema_history`
+creates `roles` and `users`. [V2](scripts/sql/V2__create_login_methods.sql)
+creates `login_methods` without seeding providers. New methods default to disabled.
+Flyway records versions in `flyway_schema_history`
 and skips applied migrations. For an existing database without Flyway history,
 see [Adopting an existing schema](#adopting-an-existing-schema).
 
@@ -39,8 +41,8 @@ out of `.env` and command arguments.
 Use a PostgreSQL login that can create objects in the target schema and
 manage existing Kurumi tables and `flyway_schema_history`. Flyway runs as
 that login without switching roles. Use the same schema search path as
-Kurumi. After V1, grant the runtime group schema usage and the necessary
-access to `roles` and `users`. Keep schema changes and migration history
+Kurumi. After migration, grant the runtime group schema usage and the necessary
+access to `roles`, `users` and `login_methods`. Keep schema changes and migration history
 writes restricted to the migration account.
 
 If you set up the previous OpenBao integration, remove
@@ -65,7 +67,7 @@ The configured baseline version is 0 so V1 still runs and creates missing
 tables. It leaves existing tables intact. Hibernate reports any incompatible
 columns on startup. For subsequent migrations use the normal command.
 
-For future changes, add versioned SQL files such as `V2__add_user_email.sql`
+For future changes, add versioned SQL files such as `V3__add_user_email.sql`
 under `scripts/sql/`. Leave previously
 applied migrations unchanged so their recorded checksums stay valid.
 

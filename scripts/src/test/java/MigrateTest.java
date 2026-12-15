@@ -1,6 +1,7 @@
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.sql.DriverManager;
+import java.sql.SQLException;
 import java.util.ArrayDeque;
 import java.util.List;
 import java.util.UUID;
@@ -17,17 +18,39 @@ public class MigrateTest {
     }
 
     @Test
-    public void infoDoesNotApplySqlAndRepeatedRunsApplyV1Once() throws Exception {
+    public void infoDoesNotApplySqlAndRepeatedRunsApplyEachMigrationOnce() throws Exception {
         try (var db = DriverManager.getConnection(this.url, "sa", ""); var sql = db.createStatement()) {
             this.execute("info");
             assertFalse(sql.executeQuery("SELECT 1 FROM information_schema.tables WHERE table_schema='public'").next());
             this.execute("migrate");
             this.execute("migrate");
             assertFalse(sql.executeQuery("SELECT * FROM roles, users").next());
-            var rows = sql.executeQuery("SELECT version FROM flyway_schema_history WHERE type='SQL' AND success");
+            var rows = sql.executeQuery("SELECT version FROM flyway_schema_history WHERE type='SQL' AND success ORDER BY installed_rank");
             assertTrue(rows.next());
             assertEquals("1", rows.getString(1));
+            assertTrue(rows.next());
+            assertEquals("2", rows.getString(1));
             assertFalse(rows.next());
+        }
+    }
+
+    @Test
+    public void upgradeFromV1PreservesUsersAndCreatesLoginMethods() throws Exception {
+        try (var db = DriverManager.getConnection(this.url, "sa", ""); var sql = db.createStatement()) {
+            Migrate.run(Migrate.config("migrate").target("1").dataSource(this.url, "sa", ""), "migrate");
+            sql.executeUpdate("INSERT INTO users (value) VALUES ('existing')");
+            this.execute("migrate");
+
+            assertTrue(sql.executeQuery("SELECT 1 FROM users WHERE value='existing'").next());
+            assertFalse(sql.executeQuery("SELECT 1 FROM login_methods").next());
+            sql.executeUpdate("INSERT INTO login_methods (id) VALUES ('password')");
+            var method = sql.executeQuery("SELECT enabled, created_at FROM login_methods WHERE id='password'");
+            assertTrue(method.next());
+            assertEquals(Boolean.FALSE, method.getObject("enabled"));
+            assertNotNull(method.getTimestamp("created_at"));
+            assertThrows(SQLException.class, () -> sql.executeUpdate("INSERT INTO login_methods (id) VALUES ('password')"));
+            assertThrows(SQLException.class, () -> sql.executeUpdate("INSERT INTO login_methods (id, enabled) VALUES ('a', NULL)"));
+            assertThrows(SQLException.class, () -> sql.executeUpdate("INSERT INTO login_methods (id, created_at) VALUES ('b', NULL)"));
         }
     }
 
