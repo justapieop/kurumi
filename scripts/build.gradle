@@ -29,5 +29,6 @@ application {
 
 test {
     useJUnitPlatform()
+    inputs.dir('sql')
     workingDir = projectDir.parentFile
 }

@@ -14,11 +14,11 @@ public class MigrateTest {
             + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;NON_KEYWORDS=VALUE";
 
     private void execute(String mode) {
-        Migrate.run(Migrate.config(mode).dataSource(this.url, "sa", ""), mode);
+        Migrate.run(Migrate.config(mode).target("3").dataSource(this.url, "sa", ""), mode);
     }
 
     @Test
-    public void infoDoesNotApplySqlAndRepeatedRunsApplyEachMigrationOnce() throws Exception {
+    public void infoDoesNotApplySqlAndRepeatedRunsApplyEachH2CompatibleMigrationOnce() throws Exception {
         try (var db = DriverManager.getConnection(this.url, "sa", ""); var sql = db.createStatement()) {
             this.execute("info");
             assertFalse(sql.executeQuery("SELECT 1 FROM information_schema.tables WHERE table_schema='public'").next());
@@ -33,6 +33,10 @@ public class MigrateTest {
             assertTrue(rows.next());
             assertEquals("3", rows.getString(1));
             assertFalse(rows.next());
+
+            var pending = Migrate.config("info").dataSource(this.url, "sa", "").load().info().pending();
+            assertEquals(1, pending.length);
+            assertEquals("V4__grant_login_methods_to_kurumi_runtime.sql", pending[0].getScript());
         }
     }
 
