@@ -6,6 +6,7 @@ import java.util.ArrayDeque;
 import java.util.List;
 import java.util.UUID;
 import org.flywaydb.core.api.FlywayException;
+import org.flywaydb.core.api.configuration.FluentConfiguration;
 import org.junit.jupiter.api.Test;
 import org.postgresql.ds.PGSimpleDataSource;
 
@@ -13,8 +14,13 @@ public class MigrateTest {
     private final String url = "jdbc:h2:mem:" + UUID.randomUUID()
             + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;NON_KEYWORDS=VALUE";
 
+    private FluentConfiguration h2Config(String mode) {
+        // The role callbacks and V4 use PostgreSQL privileges that H2 does not implement.
+        return Migrate.config(mode).skipDefaultCallbacks(true).dataSource(this.url, "sa", "");
+    }
+
     private void execute(String mode) {
-        Migrate.run(Migrate.config(mode).target("3").dataSource(this.url, "sa", ""), mode);
+        Migrate.run(this.h2Config(mode).target("3"), mode);
     }
 
     @Test
@@ -34,7 +40,7 @@ public class MigrateTest {
             assertEquals("3", rows.getString(1));
             assertFalse(rows.next());
 
-            var pending = Migrate.config("info").dataSource(this.url, "sa", "").load().info().pending();
+            var pending = this.h2Config("info").load().info().pending();
             assertEquals(1, pending.length);
             assertEquals("V4__grant_login_methods_to_kurumi_runtime.sql", pending[0].getScript());
         }
@@ -43,7 +49,7 @@ public class MigrateTest {
     @Test
     public void upgradeFromV1PreservesUsersAndCreatesLoginMethods() throws Exception {
         try (var db = DriverManager.getConnection(this.url, "sa", ""); var sql = db.createStatement()) {
-            Migrate.run(Migrate.config("migrate").target("1").dataSource(this.url, "sa", ""), "migrate");
+            Migrate.run(this.h2Config("migrate").target("1"), "migrate");
             sql.executeUpdate("INSERT INTO users (value) VALUES ('existing')");
             this.execute("migrate");
 
@@ -62,7 +68,7 @@ public class MigrateTest {
     @Test
     public void upgradeFromV2PreservesConfiguredPassword() throws Exception {
         try (var db = DriverManager.getConnection(this.url, "sa", ""); var sql = db.createStatement()) {
-            Migrate.run(Migrate.config("migrate").target("2").dataSource(this.url, "sa", ""), "migrate");
+            Migrate.run(this.h2Config("migrate").target("2"), "migrate");
             assertFalse(sql.executeQuery("SELECT 1 FROM login_methods").next());
             sql.executeUpdate("INSERT INTO login_methods (id, enabled) VALUES ('password', true)");
             this.execute("migrate");
