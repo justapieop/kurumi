@@ -17,7 +17,8 @@ public @interface CaptureServiceLogs {
         public void beforeEach(ExtensionContext context) {
             var logging = LoggingSystem.get(this.getClass().getClassLoader());
             var store = context.getStore(ExtensionContext.Namespace.create(Levels.class));
-            for (var name : new String[]{"dev.justapie.kurumi", "kurumi.audit.authorization", "com.zaxxer.hikari.HikariDataSource"}) {
+            for (var name : new String[]{"dev.justapie.kurumi", "kurumi.audit.authorization",
+                    "kurumi.audit.authentication", "com.zaxxer.hikari.HikariDataSource"}) {
                 var config = logging.getLoggerConfiguration(name);
                 var old = config == null ? null : config.getConfiguredLevel();
                 store.put(name, (AutoCloseable) () -> logging.setLogLevel(name, old));

@@ -93,6 +93,7 @@ logging:
   level:
     dev.justapie.kurumi: DEBUG
     kurumi.audit.authorization: DEBUG
+    kurumi.audit.authentication: DEBUG
 
 ---
 spring:
@@ -106,6 +107,7 @@ logging:
     root: WARN
     dev.justapie.kurumi: WARN
     kurumi.audit.authorization: WARN
+    kurumi.audit.authentication: WARN
 
 ---
 spring:
@@ -119,6 +121,7 @@ logging:
   level:
     dev.justapie.kurumi: INFO
     kurumi.audit.authorization: INFO
+    kurumi.audit.authentication: INFO
 
 management:
   endpoint:

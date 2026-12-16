@@ -20,6 +20,7 @@ class LoggingProfilesTest {
                     assertEquals("%5p [" + mode + "]", env.getProperty("logging.pattern.level"));
                     assertEquals(level, env.getProperty("logging.level.dev.justapie.kurumi"));
                     assertEquals(level, env.getProperty("logging.level.kurumi.audit.authorization"));
+                    assertEquals(level, env.getProperty("logging.level.kurumi.audit.authentication"));
                     assertEquals("OFF", env.getProperty("logging.level.org.hibernate.orm.jdbc.bind"));
                     assertEquals("OFF", env.getProperty("logging.level.org.apache.hc.client5.http.headers"));
                 });
