@@ -21,6 +21,8 @@ python scripts/migrate.py
 creates `roles` and `users`. [V2](scripts/sql/V2__create_login_methods.sql)
 creates `login_methods`. [V3](scripts/sql/V3__seed_password_login_method.sql)
 adds a disabled `password` row if it is missing and preserves any existing setting.
+[V4](scripts/sql/V4__grant_login_methods_to_kurumi_runtime.sql) grants the
+runtime group access to login method settings.
 Flyway records versions in `flyway_schema_history`
 and skips applied migrations. For an existing database without Flyway history,
 see [Adopting an existing schema](#adopting-an-existing-schema).
@@ -42,10 +44,35 @@ out of `.env` and command arguments.
 Use a PostgreSQL login that can create objects in the target schema and
 manage existing Kurumi tables and `flyway_schema_history`. Flyway runs as
 that login without switching roles. Use the same schema search path as
-Kurumi. After migration, grant the runtime group schema usage and the necessary
-access to `roles` and `users`. For `login_methods`, grant `SELECT` and
-`UPDATE (enabled)`. Keep schema changes and migration history
-writes restricted to the migration account.
+Kurumi. The migration login needs permission to grant the runtime privileges
+below and needs `CREATEROLE` only if `kurumi_runtime` is missing.
+
+### PostgreSQL runtime role
+
+On a normal or `--baseline` run, [beforeMigrate.sql](scripts/sql/beforeMigrate.sql)
+creates `kurumi_runtime` as a `NOLOGIN` group before V4 needs it. If the role
+already exists, its attributes and memberships stay unchanged. PostgreSQL
+roles are shared across the cluster, so check existing members before reusing
+the group in another database.
+
+After the versioned migrations, [afterMigrate.sql](scripts/sql/afterMigrate.sql)
+ensures the group has these privileges even when all versions are already installed.
+
+| Target | Privileges granted to `kurumi_runtime` |
+| --- | --- |
+| Current database | `CONNECT` |
+| Current schema | `USAGE` |
+| `roles` and `users` | `SELECT`, `INSERT`, `UPDATE` |
+| `login_methods` | `SELECT`, `UPDATE (enabled)` |
+
+The callbacks leave other grants intact and skip `--info`. If a required
+privilege is missing after the grants, the command fails. Correct the
+migration login's permissions and rerun `python scripts/migrate.py`. The
+same command applies the grants to a database already at V4.
+
+When configuring OpenBao later, have its PostgreSQL database role issue
+temporary logins that inherit membership in `kurumi_runtime`. The migration
+does not create an OpenBao management login or configure OpenBao.
 
 If you set up the previous OpenBao integration, remove
 `OPENBAO_FLYWAY_WRAP_TOKEN_FILE` from `.env`. The runtime AppRole no longer
@@ -69,7 +96,7 @@ The configured baseline version is 0 so V1 still runs and creates missing
 tables. It leaves existing tables intact. Hibernate reports any incompatible
 columns on startup. For subsequent migrations use the normal command.
 
-For future changes, add versioned SQL files such as `V4__add_user_email.sql`
+For future changes, add versioned SQL files such as `V5__add_user_email.sql`
 under `scripts/sql/`. Leave previously
 applied migrations unchanged so their recorded checksums stay valid.
 
