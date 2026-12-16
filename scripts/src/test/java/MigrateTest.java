@@ -30,6 +30,8 @@ public class MigrateTest {
             assertEquals("1", rows.getString(1));
             assertTrue(rows.next());
             assertEquals("2", rows.getString(1));
+            assertTrue(rows.next());
+            assertEquals("3", rows.getString(1));
             assertFalse(rows.next());
         }
     }
@@ -42,8 +44,7 @@ public class MigrateTest {
             this.execute("migrate");
 
             assertTrue(sql.executeQuery("SELECT 1 FROM users WHERE value='existing'").next());
-            assertFalse(sql.executeQuery("SELECT 1 FROM login_methods").next());
-            sql.executeUpdate("INSERT INTO login_methods (id) VALUES ('password')");
+            assertFalse(sql.executeQuery("SELECT 1 FROM login_methods WHERE id <> 'password'").next());
             var method = sql.executeQuery("SELECT enabled, created_at FROM login_methods WHERE id='password'");
             assertTrue(method.next());
             assertEquals(Boolean.FALSE, method.getObject("enabled"));
@@ -51,6 +52,17 @@ public class MigrateTest {
             assertThrows(SQLException.class, () -> sql.executeUpdate("INSERT INTO login_methods (id) VALUES ('password')"));
             assertThrows(SQLException.class, () -> sql.executeUpdate("INSERT INTO login_methods (id, enabled) VALUES ('a', NULL)"));
             assertThrows(SQLException.class, () -> sql.executeUpdate("INSERT INTO login_methods (id, created_at) VALUES ('b', NULL)"));
+        }
+    }
+
+    @Test
+    public void upgradeFromV2PreservesConfiguredPassword() throws Exception {
+        try (var db = DriverManager.getConnection(this.url, "sa", ""); var sql = db.createStatement()) {
+            Migrate.run(Migrate.config("migrate").target("2").dataSource(this.url, "sa", ""), "migrate");
+            assertFalse(sql.executeQuery("SELECT 1 FROM login_methods").next());
+            sql.executeUpdate("INSERT INTO login_methods (id, enabled) VALUES ('password', true)");
+            this.execute("migrate");
+            assertTrue(sql.executeQuery("SELECT 1 FROM login_methods WHERE id='password' AND enabled").next());
         }
     }
 
