@@ -19,7 +19,8 @@ python scripts/migrate.py
 
 `--info` lists migrations without applying SQL. [V1](scripts/sql/V1__create_roles_and_users.sql)
 creates `roles` and `users`. [V2](scripts/sql/V2__create_login_methods.sql)
-creates `login_methods` without seeding providers. New methods default to disabled.
+creates `login_methods`. [V3](scripts/sql/V3__seed_password_login_method.sql)
+adds a disabled `password` row if it is missing and preserves any existing setting.
 Flyway records versions in `flyway_schema_history`
 and skips applied migrations. For an existing database without Flyway history,
 see [Adopting an existing schema](#adopting-an-existing-schema).
@@ -42,7 +43,8 @@ Use a PostgreSQL login that can create objects in the target schema and
 manage existing Kurumi tables and `flyway_schema_history`. Flyway runs as
 that login without switching roles. Use the same schema search path as
 Kurumi. After migration, grant the runtime group schema usage and the necessary
-access to `roles`, `users` and `login_methods`. Keep schema changes and migration history
+access to `roles` and `users`. For `login_methods`, grant `SELECT` and
+`UPDATE (enabled)`. Keep schema changes and migration history
 writes restricted to the migration account.
 
 If you set up the previous OpenBao integration, remove
@@ -67,7 +69,7 @@ The configured baseline version is 0 so V1 still runs and creates missing
 tables. It leaves existing tables intact. Hibernate reports any incompatible
 columns on startup. For subsequent migrations use the normal command.
 
-For future changes, add versioned SQL files such as `V3__add_user_email.sql`
+For future changes, add versioned SQL files such as `V4__add_user_email.sql`
 under `scripts/sql/`. Leave previously
 applied migrations unchanged so their recorded checksums stay valid.
 
@@ -356,6 +358,33 @@ as hits divided by hits plus misses. A synchronized cache load includes loader
 time. Backend errors propagate to the caller after a warning with the operation
 name. Cache names, keys, values and exception messages are excluded. Metrics go
 to the configured registry. Only health is exposed through Actuator HTTP.
+
+## Global login methods
+
+The only registered provider is `password`. A method is available when its
+provider is registered and its database row is enabled. The public list starts
+empty on a fresh installation. Enabling password makes it the last available
+method, so the API will then reject attempts to disable it.
+
+| Request | Access | Result |
+| --- | --- | --- |
+| `GET /api/auth/methods` | Public | Available identifiers, for example `{"methods":["password"]}` |
+| `GET /api/admin/auth/methods` | Active role with `Permission.Super` | All registered or stored methods with `id`, `supported`, `configured`, `enabled`, `available` and `createdAt` |
+| `PUT /api/admin/auth/methods/{id}` | Active role with `Permission.Super` | Send `{"enabled":true}` or `{"enabled":false}` as JSON. Success and repeated requests return 204. |
+
+The admin routes require an authenticated Kurumi principal in the existing
+security context. This module provides configuration only. Until a trusted
+sign-in integration establishes that context, direct HTTP admin requests
+receive 401. A caller without the required permission receives 403.
+
+Malformed settings return 400 and unknown identifiers return 404. A missing
+configuration row, enabling a method without a provider, or disabling the
+last available method returns 409. Settings storage failures return 503.
+The app reads current settings from the database on each check. Sign-in
+handlers should call `LoginMethodAccess.isEnabled(id)` before accepting a new
+login and reject the attempt if the check fails. Changes leave existing
+sessions alone. The `kurumi.audit.authentication` logger records the method
+identifier and new state after a successful commit.
 
 ## Token signing and verification
 
