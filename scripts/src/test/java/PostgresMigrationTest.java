@@ -24,6 +24,12 @@ class PostgresMigrationTest {
                     AND NOT (rolcanlogin OR rolsuper OR rolcreatedb OR rolcreaterole)
                     """).next());
 
+            admin.execute("SET search_path TO \"Kurumi data\"");
+            assertTrue(admin.executeQuery("""
+                    SELECT 1 FROM login_methods WHERE id = 'password' AND type = 'PASSWORD'
+                    AND NOT enabled AND oauth_provider IS NULL
+                    """).next());
+            admin.execute("INSERT INTO login_methods (id, type) VALUES ('example', 'OAUTH2')");
             admin.execute("CREATE ROLE leased_user LOGIN IN ROLE kurumi_runtime");
             try (var login = postgres.getDatabase("leased_user", "postgres").getConnection();
                  var sql = login.createStatement()) {
@@ -33,13 +39,71 @@ class PostgresMigrationTest {
                 assertEquals(1, sql.executeUpdate("UPDATE users SET state = 1 WHERE value = 'alice'"));
                 assertTrue(sql.executeQuery("SELECT * FROM login_methods FOR UPDATE").next());
                 assertEquals(1, sql.executeUpdate("UPDATE login_methods SET enabled = true WHERE id = 'password'"));
+                assertEquals(1, sql.executeUpdate("""
+                        INSERT INTO user_identities (user_id, provider, provider_account_id)
+                        VALUES ('alice', 'example', '123')
+                        """));
+                assertTrue(sql.executeQuery("""
+                        SELECT 1 FROM user_identities WHERE user_id = 'alice'
+                        AND provider = 'example' AND provider_account_id = '123'
+                        """).next());
 
                 assertDenied(sql, "UPDATE login_methods SET id = 'changed'");
-                assertDenied(sql, "INSERT INTO login_methods (id) VALUES ('other')");
+                assertDenied(sql, "UPDATE login_methods SET type = 'LEGACY' WHERE id = 'example'");
+                assertDenied(sql, "INSERT INTO login_methods (id, type) VALUES ('other', 'OAUTH2')");
+                assertDenied(sql, "UPDATE user_identities SET provider_account_id = 'changed'");
+                assertDenied(sql, "DELETE FROM user_identities");
                 assertDenied(sql, "DELETE FROM users");
                 assertDenied(sql, "CREATE TABLE other (id int)");
                 assertDenied(sql, "SELECT * FROM flyway_schema_history");
             }
+        }
+    }
+
+    @Test
+    void upgradeFromV4PreservesSettingsAndScopesAccountIdsByProvider() throws Exception {
+        try (var postgres = EmbeddedPostgres.start();
+             var db = postgres.getPostgresDatabase().getConnection();
+             var sql = db.createStatement()) {
+            var source = postgres.getPostgresDatabase();
+            sql.execute("CREATE ROLE kurumi_runtime NOLOGIN");
+            Migrate.run(Migrate.config("migrate").dataSource(source).target("4").skipDefaultCallbacks(true), "migrate");
+            sql.execute("UPDATE login_methods SET enabled = true WHERE id = 'password'");
+            sql.execute("INSERT INTO login_methods (id) VALUES ('retired')");
+            sql.execute("INSERT INTO users (value) VALUES ('alice'), ('bob')");
+            Migrate.run(Migrate.config("migrate").dataSource(source), "migrate");
+            assertTrue(sql.executeQuery("""
+                    SELECT 1 FROM login_methods WHERE id = 'password' AND enabled AND type = 'PASSWORD'
+                    """).next());
+            assertTrue(sql.executeQuery("""
+                    SELECT 1 FROM login_methods WHERE id = 'retired' AND NOT enabled AND type = 'LEGACY'
+                    """).next());
+
+            sql.execute("""
+                    INSERT INTO login_methods (id, type) VALUES ('first', 'OAUTH2'), ('second', 'OAUTH2')
+                    """);
+            assertSqlState("23514", sql, "INSERT INTO login_methods (id, type) VALUES ('other', 'OIDC')");
+            assertSqlState("23514", sql, "UPDATE login_methods SET type = 'OAUTH2' WHERE id = 'password'");
+
+            var link = "INSERT INTO user_identities (user_id, provider, provider_account_id) VALUES ";
+            sql.execute(link + """
+                    ('alice', 'first', 'abc'),
+                    ('alice', 'second', '123'),
+                    ('bob', 'second', 'abc'),
+                    ('bob', 'first', 'ABC')
+                    """);
+            assertSqlState("23505", sql, link + "('bob', 'first', 'abc')");
+            assertSqlState("23503", sql, link + "('bob', 'password', 'other')");
+            assertSqlState("23503", sql, link + "('bob', 'retired', 'other')");
+            assertSqlState("23503", sql, link + "('bob', 'unknown', 'other')");
+            assertSqlState("23503", sql, link + "('missing', 'first', 'other')");
+            assertSqlState("23514", sql, link + "('bob', 'first', '   ')");
+            assertSqlState("23503", sql, "UPDATE login_methods SET type = 'LEGACY' WHERE id = 'first'");
+
+            Migrate.run(Migrate.config("migrate").dataSource(source), "migrate");
+            assertTrue(sql.executeQuery("SELECT 1 FROM user_identities HAVING count(*) = 4").next());
+            sql.execute("DELETE FROM users WHERE value = 'alice'");
+            assertFalse(sql.executeQuery("SELECT 1 FROM user_identities WHERE user_id = 'alice'").next());
         }
     }
 
@@ -73,7 +137,11 @@ class PostgresMigrationTest {
     }
 
     private static void assertDenied(Statement sql, String command) {
-        var denied = assertThrows(SQLException.class, () -> sql.execute(command));
-        assertEquals("42501", denied.getSQLState(), command);
+        assertSqlState("42501", sql, command);
+    }
+
+    private static void assertSqlState(String state, Statement sql, String command) {
+        var failure = assertThrows(SQLException.class, () -> sql.execute(command), command);
+        assertEquals(state, failure.getSQLState(), command);
     }
 }
