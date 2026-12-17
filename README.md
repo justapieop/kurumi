@@ -23,6 +23,9 @@ creates `login_methods`. [V3](scripts/sql/V3__seed_password_login_method.sql)
 adds a disabled `password` row if it is missing and preserves any existing setting.
 [V4](scripts/sql/V4__grant_login_methods_to_kurumi_runtime.sql) grants the
 runtime group access to login method settings.
+[V5](scripts/sql/V5__extend_login_methods_and_create_user_identities.sql)
+adds a type to `login_methods` and creates `user_identities`
+for [OAuth account links](#oauth-account-links).
 Flyway records versions in `flyway_schema_history`
 and skips applied migrations. For an existing database without Flyway history,
 see [Adopting an existing schema](#adopting-an-existing-schema).
@@ -64,11 +67,12 @@ ensures the group has these privileges even when all versions are already instal
 | Current schema | `USAGE` |
 | `roles` and `users` | `SELECT`, `INSERT`, `UPDATE` |
 | `login_methods` | `SELECT`, `UPDATE (enabled)` |
+| `user_identities` | `SELECT`, `INSERT` |
 
 The callbacks leave other grants intact and skip `--info`. If a required
 privilege is missing after the grants, the command fails. Correct the
 migration login's permissions and rerun `python scripts/migrate.py`. The
-same command applies the grants to a database already at V4.
+same command refreshes the grants when the schema is already up to date.
 
 When configuring OpenBao later, have its PostgreSQL database role issue
 temporary logins that inherit membership in `kurumi_runtime`. The migration
@@ -96,7 +100,7 @@ The configured baseline version is 0 so V1 still runs and creates missing
 tables. It leaves existing tables intact. Hibernate reports any incompatible
 columns on startup. For subsequent migrations use the normal command.
 
-For future changes, add versioned SQL files such as `V5__add_user_email.sql`
+For future changes, add versioned SQL files such as `V6__add_user_email.sql`
 under `scripts/sql/`. Leave previously
 applied migrations unchanged so their recorded checksums stay valid.
 
@@ -412,6 +416,22 @@ handlers should call `LoginMethodAccess.isEnabled(id)` before accepting a new
 login and reject the attempt if the check fails. Changes leave existing
 sessions alone. The `kurumi.audit.authentication` logger records the method
 identifier and new state after a successful commit.
+
+### OAuth account links
+
+V5 preserves all login method settings. It assigns `PASSWORD` to the
+`password` row and `LEGACY` to all other existing rows. Set the type to
+`OAUTH2` for OAuth 2.0 providers. PostgreSQL generates `login_methods.oauth_provider`
+from the method ID only for these rows.
+
+Each `user_identities` row stores just the Kurumi `user_id`, the `provider`
+ID and the provider's stable, case-sensitive `provider_account_id`.
+The same account ID can occur at different providers. Each provider and
+account ID pair can link to only one Kurumi user. Deleting a user removes
+that user's links.
+
+V5 adds no provider registrations or sign-in handlers. OAuth client
+credentials can be configured in OpenBao later.
 
 ## Token signing and verification
 
