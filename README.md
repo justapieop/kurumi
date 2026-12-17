@@ -395,9 +395,9 @@ method, so the API will then reject attempts to disable it.
 
 | Request | Access | Result |
 | --- | --- | --- |
-| `GET /api/auth/methods` | Public | Available identifiers, for example `{"methods":["password"]}` |
-| `GET /api/admin/auth/methods` | Active role with `Permission.Super` | All registered or stored methods with `id`, `supported`, `configured`, `enabled`, `available` and `createdAt` |
-| `PUT /api/admin/auth/methods/{id}` | Active role with `Permission.Super` | Send `{"enabled":true}` or `{"enabled":false}` as JSON. Success and repeated requests return 204. |
+| `GET /auth/methods` | Public | Available identifiers, for example `{"methods":["password"]}` |
+| `GET /admin/auth/methods` | Active role with `Permission.Super` | All registered or stored methods with `id`, `supported`, `configured`, `enabled`, `available` and `createdAt` |
+| `PUT /admin/auth/methods/{id}` | Active role with `Permission.Super` | Send `{"enabled":true}` or `{"enabled":false}` as JSON. Success and repeated requests return 204. |
 
 The admin routes require an authenticated Kurumi principal in the existing
 security context. This module provides configuration only. Until a trusted

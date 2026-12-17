@@ -22,7 +22,6 @@ import static org.springframework.http.HttpStatus.*;
 
 @RestController
 @RequiredArgsConstructor
-@RequestMapping("/api")
 public class LoginMethodController {
     private final LoginMethodAccess access;
 

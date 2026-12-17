@@ -61,8 +61,8 @@ class LoginMethodIntegrationTest {
             PasswordProvider.class, LoginMethodController.class})
     static class Fixture {}
 
-    private static final String PUBLIC = "/api/auth/methods";
-    private static final String ADMIN = "/api/admin/auth/methods";
+    private static final String PUBLIC = "/auth/methods";
+    private static final String ADMIN = "/admin/auth/methods";
     private static final String CHANGE = "Login method password enabled=true";
 
     @Autowired private LoginMethodAccess access;
