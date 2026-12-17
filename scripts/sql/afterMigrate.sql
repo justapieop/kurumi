@@ -16,6 +16,7 @@ BEGIN
 
     GRANT SELECT, INSERT, UPDATE ON TABLE roles, users TO kurumi_runtime;
     GRANT SELECT, UPDATE (enabled) ON TABLE login_methods TO kurumi_runtime;
+    GRANT SELECT, INSERT ON TABLE user_identities TO kurumi_runtime;
 
     -- PostgreSQL can warn and apply only part of a GRANT.
     FOREACH required_privilege IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE'] LOOP
@@ -27,6 +28,10 @@ BEGIN
     IF NOT has_table_privilege('kurumi_runtime', 'login_methods', 'SELECT')
         OR NOT has_column_privilege('kurumi_runtime', 'login_methods', 'enabled', 'UPDATE') THEN
         RAISE EXCEPTION 'kurumi_runtime requires SELECT and UPDATE (enabled) on login_methods';
+    END IF;
+    IF NOT has_table_privilege('kurumi_runtime', 'user_identities', 'SELECT')
+        OR NOT has_table_privilege('kurumi_runtime', 'user_identities', 'INSERT') THEN
+        RAISE EXCEPTION 'kurumi_runtime requires SELECT and INSERT on user_identities';
     END IF;
 END
 $$;
