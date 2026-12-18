@@ -30,9 +30,24 @@ for [OAuth account links](#oauth-account-links).
 renames that table to `external_identities` and preserves existing account links.
 [V7](scripts/sql/V7__create_oauth_providers.sql) creates `oauth_providers`
 for [OAuth provider settings](#oauth-provider-settings).
+[V8](scripts/sql/V8__limit_and_unlink_oauth_accounts.sql) limits each user to
+one account per provider and adds [unlinking](#unlinking-a-provider).
 Flyway records versions in `flyway_schema_history`
 and skips applied migrations. For an existing database without Flyway history,
 see [Adopting an existing schema](#adopting-an-existing-schema).
+
+Before upgrading an existing V7 database, check for duplicate links.
+
+```sql
+SELECT user_id, provider, count(*) AS accounts
+FROM external_identities
+GROUP BY user_id, provider
+HAVING count(*) > 1;
+```
+
+V8 stops if any groups have multiple accounts. Review those links with
+the affected users, retain the account each user can access and rerun
+the migration. The migration never discards a link automatically.
 
 ### Migration credentials
 
@@ -73,6 +88,11 @@ ensures the group has these privileges even when all versions are already instal
 | `login_methods` | `SELECT`, `UPDATE (enabled)` |
 | `external_identities` | `SELECT`, `INSERT` |
 | `oauth_providers` | `SELECT` |
+| `unlink_oauth_provider(text, text, text)` | `EXECUTE` |
+
+The unlink function runs with its owner's privileges and a fixed search
+path. Only trusted operators should have `CREATE` on the Kurumi schema.
+The runtime role does not need direct `DELETE` access to `external_identities`.
 
 The callbacks leave other grants intact and skip `--info`. If a required
 privilege is missing after the grants, the command fails. Correct the
@@ -459,7 +479,7 @@ for no explicit scopes. The client authentication method defaults to
 `client_secret_basic` and also accepts `client_secret_post`. Store OAuth
 client credentials in OpenBao. Deleting a login method removes its settings.
 
-Apply migrations through V7 and the updated [AppRole policy](kurumi-policy.hcl)
+Apply migrations through V8 and the updated [AppRole policy](kurumi-policy.hcl)
 before enabling a provider. In the `kurumi-config` KV v2 mount, create
 `prod/oauth/company-sso` with nonempty string fields `CLIENT_ID` and
 `CLIENT_SECRET`. Substitute the exact login method ID for `company-sso`.
@@ -538,8 +558,9 @@ state binds the linking request to the original session, Kurumi user and
 provider for five minutes. The local user comes from the authenticated
 session and the external ID comes from the provider's user info response.
 
-Success returns HTTP 204 and preserves the current session. Linking the
-same account again is safe. A link owned by another user cannot be moved.
+Success returns HTTP 204 and preserves the current session. Each Kurumi
+user can link one account per provider. Linking the same account again
+is safe. To change accounts at a provider, unlink the existing one first.
 Ordinary sign-in still rejects unlinked accounts. A user who cannot sign in
 yet needs a separate way to establish their first credential.
 
@@ -548,7 +569,40 @@ yet needs a separate way to establish their first credential.
 | 400 | Missing, expired, replayed or mismatched state, or authorization denied |
 | 401 | No authenticated Kurumi user in the session |
 | 403 | Missing or invalid origin, or ineligible account |
-| 409 | Provider account already linked to another user |
+| 409 | Provider account already belongs to another user or a different account is linked for this provider |
+
+#### Unlinking a provider
+
+`GET /auth/oauth2/links` returns the signed-in user's provider IDs in
+sorted order, including disabled providers. For example, a response of
+`["company-sso","personal"]` means both are linked. The response omits
+external account IDs.
+
+Submit a same-origin form to `POST /auth/oauth2/unlink/{provider}`.
+
+```html
+<form method="post" action="/auth/oauth2/unlink/company-sso">
+  <button type="submit">Unlink company SSO</button>
+</form>
+```
+
+Kurumi requires another linked, enabled OAuth provider whose settings
+and credentials it can load. The global password switch alone cannot
+establish that a user has a password. PostgreSQL rechecks the remaining
+link and serializes simultaneous removals for the same user.
+
+HTTP 204 means the link was removed. Existing sessions remain signed in.
+The removed account can no longer sign in through that link. Unlinking
+works even if the selected provider is disabled. It makes no request to
+the external provider and leaves any provider-side consent in place.
+
+| HTTP status | Unlinking outcome |
+| --- | --- |
+| 401 | No authenticated Kurumi user |
+| 403 | Missing or invalid origin, or ineligible user |
+| 404 | Provider is unknown or unlinked for this user |
+| 409 | No other enabled provider remains linked |
+| 503 | Remaining provider configuration, credentials or storage unavailable |
 
 #### Storage
 
