@@ -1,8 +1,12 @@
 package dev.justapie.kurumi.infrastructure.auth.oauth2;
 
+import dev.justapie.kurumi.application.user.ports.out.UserIdGenerator;
+import dev.justapie.kurumi.domain.user.InvalidUserParameter;
+import dev.justapie.kurumi.domain.user.User;
 import dev.justapie.kurumi.domain.user.UserId;
 import dev.justapie.kurumi.domain.user.UserState;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -14,6 +18,34 @@ import static org.springframework.http.HttpStatus.*;
 @RequiredArgsConstructor
 final class OAuth2Accounts {
     private final JdbcTemplate database;
+    private final UserIdGenerator ids;
+
+    UserState register(String providerId, String accountId) {
+        try {
+            var user = User.create(this.ids.generate());
+            // Recheck the provider after the exchange. A duplicate identity must roll back
+            // the new user as well, so both inserts belong to the same statement.
+            int inserted = this.database.update("""
+                    WITH eligible AS (
+                        SELECT m.id FROM login_methods m JOIN oauth_providers p ON p.provider_id = m.id
+                        WHERE m.id = ? AND m.enabled AND m.type = 'OAUTH2'
+                        FOR SHARE OF m
+                    ), created AS (
+                        INSERT INTO users (value, created_at, state, suspended)
+                        SELECT ?, ?, ?, ? FROM eligible
+                        RETURNING value
+                    )
+                    INSERT INTO external_identities (user_id, provider, provider_account_id)
+                    SELECT created.value, eligible.id, ? FROM created CROSS JOIN eligible
+                    """, providerId, user.id().value(), user.createdAt(), user.state().ordinal(), user.suspended(), accountId);
+            if (inserted != 1) throw new OAuth2LoginFailure(NOT_FOUND);
+            return user.state();
+        } catch (DuplicateKeyException duplicate) {
+            throw new OAuth2LoginFailure(CONFLICT);
+        } catch (InvalidUserParameter invalid) {
+            throw new OAuth2LoginFailure(SERVICE_UNAVAILABLE);
+        }
+    }
 
     UserId linkedUser(String providerId, String accountId) {
         return this.database.query("""

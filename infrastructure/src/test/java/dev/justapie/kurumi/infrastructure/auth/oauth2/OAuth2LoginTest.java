@@ -1,6 +1,7 @@
 package dev.justapie.kurumi.infrastructure.auth.oauth2;
 
 import dev.justapie.kurumi.domain.user.UserId;
+import dev.justapie.kurumi.infrastructure.adapter.user.out.cuid2.UserIdAdapter;
 import dev.justapie.kurumi.infrastructure.auth.LoginMethodAccess;
 import dev.justapie.kurumi.infrastructure.auth.providers.OAuth2Provider;
 import dev.justapie.kurumi.infrastructure.security.UseCaseAuthorization.KurumiPrincipal;
@@ -64,6 +65,7 @@ class OAuth2LoginTest {
     private final OAuth2Credentials.Source credentials = mock(OAuth2Credentials.Source.class);
     private final Map<String, String> pending = new HashMap<>();
     private MockMvc mvc;
+    private OAuth2Accounts accounts;
     private MockRestServiceServer server;
 
     @BeforeAll
@@ -131,7 +133,8 @@ class OAuth2LoginTest {
         server = MockRestServiceServer.bindTo(builder).build();
         var configuration = new OAuth2Configuration();
         var contexts = configuration.sessionContexts();
-        var controller = new OAuth2LoginController(registrations, new OAuth2Accounts(runtime),
+        accounts = new OAuth2Accounts(runtime, new UserIdAdapter());
+        var controller = new OAuth2LoginController(registrations, accounts,
                 new OAuth2State(redis), new OAuth2Http(builder), contexts);
         mvc = MockMvcBuilders.standaloneSetup(controller, new SessionProbe())
                 .addFilters(configuration.sessionAuthentication(contexts)).build();
