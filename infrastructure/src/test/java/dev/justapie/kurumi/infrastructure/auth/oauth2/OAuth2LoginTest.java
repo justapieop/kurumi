@@ -1,5 +1,6 @@
 package dev.justapie.kurumi.infrastructure.auth.oauth2;
 
+import dev.justapie.kurumi.domain.user.UserId;
 import dev.justapie.kurumi.infrastructure.auth.LoginMethodAccess;
 import dev.justapie.kurumi.infrastructure.auth.providers.OAuth2Provider;
 import dev.justapie.kurumi.infrastructure.security.UseCaseAuthorization.KurumiPrincipal;
@@ -17,6 +18,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.http.client.MockClientHttpRequest;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.test.web.servlet.MockMvc;
@@ -34,17 +36,20 @@ import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
+import static org.springframework.security.web.context.HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 
 class OAuth2LoginTest {
     private static final String START = "/auth/oauth2/authorize/team";
+    private static final String LINK = "/auth/oauth2/link/team";
     private static final String CALLBACK = "/auth/oauth2/callback/team";
     private static final String BASE = "https://app.example";
     private static EmbeddedPostgres postgres;
@@ -163,6 +168,147 @@ class OAuth2LoginTest {
     private void callback(String state, int expected) throws Exception {
         mvc.perform(get(CALLBACK).session(browser).param("state", state).param("code", "auth-code"))
                 .andExpect(status().is(expected)).andExpect(content().string(""));
+    }
+
+    private void authenticate(KurumiPrincipal principal) {
+        var context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(principal, null, List.of()));
+        browser.setAttribute(SPRING_SECURITY_CONTEXT_KEY, context);
+    }
+
+    private String startLink() throws Exception {
+        var response = mvc.perform(post(LINK).session(browser).header("Origin", BASE))
+                .andExpect(status().isSeeOther()).andExpect(header().string("Cache-Control", "no-store"))
+                .andReturn().getResponse();
+        var location = URI.create(response.getRedirectedUrl());
+        assertEquals("login.example", location.getHost());
+        var parameters = params(location.getRawQuery());
+        assertEquals(BASE + CALLBACK, parameters.get("redirect_uri"));
+        assertEquals("S256", parameters.get("code_challenge_method"));
+        return parameters.get("state");
+    }
+
+    @Test
+    void linksToTheSignedInUserAndAllowsSubsequentLoginWithoutReplacingTheSession() throws Exception {
+        provider("{\"uid\":784}");
+        callback(start().get("state"), 204);
+        server.verify();
+        server.reset();
+        var session = browser.getId();
+        var context = browser.getAttribute(SPRING_SECURITY_CONTEXT_KEY);
+        var state = startLink();
+        provider("{\"uid\":\"New-ID\",\"email\":\"ignored@example.com\"}");
+        callback(state, 204);
+        callback(state, 400);
+        server.verify();
+        assertEquals(session, browser.getId());
+        assertSame(context, browser.getAttribute(SPRING_SECURITY_CONTEXT_KEY));
+        assertEquals("local", db.queryForObject("""
+                SELECT user_id FROM external_identities WHERE provider = 'team' AND provider_account_id = 'New-ID'
+                """, String.class));
+
+        browser.removeAttribute(SPRING_SECURITY_CONTEXT_KEY);
+        server.reset();
+        provider("{\"uid\":\"New-ID\"}");
+        callback(start().get("state"), 204);
+        server.verify();
+        mvc.perform(get("/probe").session(browser)).andExpect(content().string("local"));
+    }
+
+    @Test
+    void linksTheFirstProviderToTheSessionUserIgnoringSuppliedIds() throws Exception {
+        db.execute("INSERT INTO users (value, state, suspended) VALUES ('another', 1, false)");
+        authenticate(new KurumiPrincipal(new UserId("another")));
+        var state = startLink();
+        provider("{\"uid\":\"verified\"}");
+        mvc.perform(get(CALLBACK).session(browser).param("state", state).param("code", "auth-code")
+                        .param("user_id", "local").param("provider_account_id", "forged"))
+                .andExpect(status().isNoContent());
+        server.verify();
+        assertEquals("verified", db.queryForObject("""
+                SELECT provider_account_id FROM external_identities WHERE user_id = 'another' AND provider = 'team'
+                """, String.class));
+    }
+
+    @Test
+    void requiresARealUserAndASameOriginPostToStartLinking() throws Exception {
+        mvc.perform(post(LINK).session(browser).header("Origin", BASE)).andExpect(status().isUnauthorized());
+        authenticate(new KurumiPrincipal(Optional.empty()));
+        mvc.perform(post(LINK).session(browser).header("Origin", BASE)).andExpect(status().isUnauthorized());
+        authenticate(new KurumiPrincipal(new UserId("local")));
+        mvc.perform(get(LINK).session(browser)).andExpect(status().isMethodNotAllowed());
+        mvc.perform(post(LINK).session(browser)).andExpect(status().isForbidden());
+        mvc.perform(post(LINK).session(browser).header("Origin", BASE + ".evil")).andExpect(status().isForbidden());
+        mvc.perform(post(LINK).session(browser).header("Origin", BASE, BASE)).andExpect(status().isForbidden());
+        assertTrue(pending.isEmpty());
+        verifyNoInteractions(credentials);
+    }
+
+    @Test
+    void refusesToLinkAfterLogoutOrAChangeOfUserInTheSameSession() throws Exception {
+        db.execute("INSERT INTO users (value, state, suspended) VALUES ('another', 1, false)");
+        authenticate(new KurumiPrincipal(new UserId("local")));
+        var first = startLink();
+        var second = startLink();
+        browser.removeAttribute(SPRING_SECURITY_CONTEXT_KEY);
+        callback(first, 401);
+        authenticate(new KurumiPrincipal(new UserId("another")));
+        callback(second, 400);
+        assertTrue(pending.isEmpty());
+        assertEquals(1, db.queryForObject("SELECT count(*) FROM external_identities", Integer.class));
+    }
+
+    @Test
+    void cannotTurnOrdinarySignInIntoLinkingThroughCallbackParameters() throws Exception {
+        authenticate(new KurumiPrincipal(new UserId("local")));
+        provider("{\"uid\":\"unlinked\"}");
+        mvc.perform(get(CALLBACK).session(browser).param("state", start().get("state")).param("code", "auth-code")
+                        .param("link", "true").param("user_id", "local"))
+                .andExpect(status().isForbidden());
+        server.verify();
+        assertEquals(1, db.queryForObject("SELECT count(*) FROM external_identities", Integer.class));
+    }
+
+    @Test
+    void linkingIsIdempotentButNeverTransfersAnIdentityToAnotherUser() throws Exception {
+        authenticate(new KurumiPrincipal(new UserId("local")));
+        provider("{\"uid\":784}");
+        callback(startLink(), 204);
+        server.verify();
+        server.reset();
+        db.execute("INSERT INTO users (value, state, suspended) VALUES ('another', 1, false)");
+        authenticate(new KurumiPrincipal(new UserId("another")));
+        provider("{\"uid\":784}");
+        callback(startLink(), 409);
+        server.verify();
+        mvc.perform(get("/probe").session(browser)).andExpect(content().string("another"));
+        assertEquals("local", db.queryForObject("SELECT user_id FROM external_identities", String.class));
+    }
+
+    @Test
+    void refusesInactiveUsersAtStartAndOnCallback() throws Exception {
+        authenticate(new KurumiPrincipal(new UserId("local")));
+        var state = startLink();
+        db.execute("UPDATE users SET suspended = true");
+        callback(state, 403);
+        mvc.perform(post(LINK).session(browser).header("Origin", BASE)).andExpect(status().isForbidden());
+        assertTrue(pending.isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"UPDATE users SET suspended = true", "UPDATE login_methods SET enabled = false"})
+    void rechecksEligibilityAfterTheProviderExchange(String change) throws Exception {
+        authenticate(new KurumiPrincipal(new UserId("local")));
+        var state = startLink();
+        server.expect(requestTo("https://login.example/token")).andRespond(withSuccess("""
+                {"access_token":"temporary","token_type":"Bearer","expires_in":300}
+                """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://api.example/account"))
+                .andExpect(request -> db.execute(change))
+                .andRespond(withSuccess("{\"uid\":\"new-account\"}", MediaType.APPLICATION_JSON));
+        callback(state, 403);
+        server.verify();
+        assertEquals(1, db.queryForObject("SELECT count(*) FROM external_identities", Integer.class));
     }
 
     @Test
