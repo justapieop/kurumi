@@ -34,6 +34,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -53,6 +54,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class OAuth2LoginTest {
     private static final String START = "/auth/oauth2/authorize/team";
+    private static final String REGISTER = "/auth/oauth2/register/team";
     private static final String LINK = "/auth/oauth2/link/team";
     private static final String LINKS = "/auth/oauth2/links";
     private static final String UNLINK = "/auth/oauth2/unlink/team";
@@ -187,7 +189,11 @@ class OAuth2LoginTest {
     }
 
     private String startLink() throws Exception {
-        var response = mvc.perform(post(LINK).session(browser).header("Origin", BASE))
+        return startPost(LINK);
+    }
+
+    private String startPost(String path) throws Exception {
+        var response = mvc.perform(post(path).session(browser).header("Origin", BASE))
                 .andExpect(status().isSeeOther()).andExpect(header().string("Cache-Control", "no-store"))
                 .andReturn().getResponse();
         var location = URI.create(response.getRedirectedUrl());
@@ -196,6 +202,137 @@ class OAuth2LoginTest {
         assertEquals(BASE + CALLBACK, parameters.get("redirect_uri"));
         assertEquals("S256", parameters.get("code_challenge_method"));
         return parameters.get("state");
+    }
+
+    @Test
+    void registrationCreatesAnUnverifiedLinkedUserAndRequiresApprovalBeforeLogin() throws Exception {
+        var state = startPost(REGISTER);
+        provider("""
+                {"uid":"New-ID","email":"local@example.com","email_verified":true,"role":"admin"}
+                """);
+        mvc.perform(get(CALLBACK).session(browser).param("state", state).param("code", "auth-code")
+                        .param("user_id", "local").param("provider_account_id", "forged").param("flow", "login"))
+                .andExpect(status().isCreated()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(content().string("{\"state\":\"UNVERIFIED\"}"));
+        server.verify();
+        assertNull(browser.getAttribute(SPRING_SECURITY_CONTEXT_KEY));
+        callback(state, 400);
+        var id = db.queryForObject("""
+                SELECT u.value FROM users u JOIN external_identities e ON u.value = e.user_id
+                WHERE e.provider = 'team' AND e.provider_account_id = 'New-ID'
+                    AND u.created_at IS NOT NULL AND u.state = 0 AND u.suspended = false
+                """, String.class);
+        assertNotEquals("local", id);
+        assertNotEquals("New-ID", id);
+        assertEquals(2, db.queryForObject("SELECT count(*) FROM users", Integer.class));
+        assertEquals(2, db.queryForObject("SELECT count(*) FROM external_identities", Integer.class));
+
+        server.reset();
+        provider("{\"uid\":\"New-ID\"}");
+        callback(start().get("state"), 403);
+        server.verify();
+        mvc.perform(get("/probe").session(browser)).andExpect(content().string("anonymous"));
+        db.update("UPDATE users SET state = 1 WHERE value = ?", id);
+        server.reset();
+        provider("{\"uid\":\"New-ID\"}");
+        callback(start().get("state"), 204);
+        server.verify();
+        mvc.perform(get("/probe").session(browser)).andExpect(content().string(id));
+    }
+
+    @Test
+    void registrationRequiresASameOriginPostAndASignedOutSessionThroughout() throws Exception {
+        mvc.perform(get(REGISTER).session(browser)).andExpect(status().isMethodNotAllowed());
+        mvc.perform(post(REGISTER).session(browser)).andExpect(status().isForbidden());
+        mvc.perform(post(REGISTER).session(browser).header("Origin", BASE + ".evil")).andExpect(status().isForbidden());
+        mvc.perform(post("/auth/oauth2/register/password").header("Origin", BASE)).andExpect(status().isNotFound());
+        assertTrue(pending.isEmpty());
+        verifyNoInteractions(credentials);
+        var state = startPost(REGISTER);
+        authenticate(new KurumiPrincipal(new UserId("local")));
+        mvc.perform(post(REGISTER).session(browser).header("Origin", BASE)).andExpect(status().isConflict());
+        callback(state, 409);
+        assertTrue(pending.isEmpty());
+        mvc.perform(get("/probe").session(browser)).andExpect(content().string("local"));
+        assertEquals(1, db.queryForObject("SELECT count(*) FROM users", Integer.class));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2})
+    void registrationNeverSignsInOrReplacesAnExistingIdentity(int userState) throws Exception {
+        db.update("UPDATE users SET state = ?", userState);
+        provider("{\"uid\":784}");
+        callback(startPost(REGISTER), 409);
+        server.verify();
+        assertNull(browser.getAttribute(SPRING_SECURITY_CONTEXT_KEY));
+        assertEquals(userState, db.queryForObject("SELECT state FROM users", Integer.class));
+        assertEquals("local", db.queryForObject("SELECT user_id FROM external_identities", String.class));
+    }
+
+    @Test
+    void loginCannotBecomeRegistrationThroughRequestParameters() throws Exception {
+        provider("{\"uid\":\"unknown\"}");
+        mvc.perform(get(CALLBACK).session(browser).param("state", start().get("state")).param("code", "auth-code")
+                        .param("flow", "register").param("register", "true"))
+                .andExpect(status().isForbidden());
+        server.verify();
+        assertEquals(1, db.queryForObject("SELECT count(*) FROM users", Integer.class));
+    }
+
+    @Test
+    void registrationRequiresTheOriginalBrowserAndAValidProviderAccount() throws Exception {
+        var state = startPost(REGISTER);
+        mvc.perform(get(CALLBACK).session(new MockHttpSession()).param("state", state).param("code", "auth-code"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get(CALLBACK).session(browser).param("state", state).param("error", "access_denied"))
+                .andExpect(status().isBadRequest());
+        callback(state, 400);
+        provider("{\"email\":\"known@example.com\",\"email_verified\":true}");
+        callback(startPost(REGISTER), 502);
+        server.verify();
+        assertTrue(pending.isEmpty());
+        assertNull(browser.getAttribute(SPRING_SECURITY_CONTEXT_KEY));
+        assertEquals(1, db.queryForObject("SELECT count(*) FROM users", Integer.class));
+        assertEquals(1, db.queryForObject("SELECT count(*) FROM external_identities", Integer.class));
+    }
+
+    @Test
+    void registrationDoesNotCreateAUserIfTheProviderIsDisabledDuringExchange() throws Exception {
+        var state = startPost(REGISTER);
+        server.expect(requestTo("https://login.example/token")).andRespond(withSuccess("""
+                {"access_token":"temporary","token_type":"Bearer","expires_in":300}
+                """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://api.example/account"))
+                .andExpect(request -> db.execute("UPDATE login_methods SET enabled = false"))
+                .andRespond(withSuccess("{\"uid\":\"unlinked\"}", MediaType.APPLICATION_JSON));
+        callback(state, 404);
+        server.verify();
+        assertEquals(1, db.queryForObject("SELECT count(*) FROM users", Integer.class));
+        assertEquals(1, db.queryForObject("SELECT count(*) FROM external_identities", Integer.class));
+    }
+
+    @Test
+    void concurrentRegistrationOfOneIdentityLeavesExactlyOneNewUser() throws Exception {
+        var ready = new CyclicBarrier(2);
+        Callable<Integer> register = () -> {
+            ready.await(10, TimeUnit.SECONDS);
+            try {
+                accounts.register("team", "raced");
+                return 201;
+            } catch (OAuth2LoginFailure failure) {
+                return failure.status.value();
+            }
+        };
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = pool.submit(register);
+            var second = pool.submit(register);
+            assertEquals(Set.of(201, 409), Set.of(first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS)));
+        }
+        assertEquals(2, db.queryForObject("SELECT count(*) FROM users", Integer.class));
+        assertEquals(1, db.queryForObject("""
+                SELECT count(*) FROM external_identities e JOIN users u ON e.user_id = u.value
+                WHERE e.provider = 'team' AND e.provider_account_id = 'raced' AND u.state = 0
+                """, Integer.class));
     }
 
     private void linkBackup() {
