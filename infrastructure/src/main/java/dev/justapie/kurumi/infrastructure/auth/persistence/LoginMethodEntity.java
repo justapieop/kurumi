@@ -18,6 +18,9 @@ public class LoginMethodEntity {
     @Id
     private String id;
 
+    @Column(nullable = false, length = 16, updatable = false)
+    private String type;
+
     @Setter
     @Column(nullable = false)
     private boolean enabled;

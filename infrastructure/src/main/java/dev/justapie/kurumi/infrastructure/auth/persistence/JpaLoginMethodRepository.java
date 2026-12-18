@@ -6,13 +6,12 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.Repository;
 
 import java.util.List;
-import java.util.Set;
+import java.util.Optional;
 
 public interface JpaLoginMethodRepository extends Repository<LoginMethodEntity, String> {
-    boolean existsByIdAndEnabledTrue(String id);
+    Optional<LoginMethodEntity> findByIdAndEnabledTrue(String id);
 
-    @Query("SELECT m.id FROM LoginMethodEntity m WHERE m.enabled = true")
-    Set<String> findEnabledMethods();
+    List<LoginMethodEntity> findByEnabledTrue();
 
     @Query("SELECT m FROM LoginMethodEntity m ORDER BY m.id")
     List<LoginMethodEntity> findAllMethods();

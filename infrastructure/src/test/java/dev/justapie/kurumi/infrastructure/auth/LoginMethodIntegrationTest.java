@@ -11,6 +11,7 @@ import dev.justapie.kurumi.domain.role.RoleId;
 import dev.justapie.kurumi.infrastructure.CaptureServiceLogs;
 import dev.justapie.kurumi.infrastructure.auth.persistence.JpaLoginMethodRepository;
 import dev.justapie.kurumi.infrastructure.auth.persistence.LoginMethodEntity;
+import dev.justapie.kurumi.infrastructure.auth.providers.OAuth2Provider;
 import dev.justapie.kurumi.infrastructure.auth.providers.PasswordProvider;
 import dev.justapie.kurumi.infrastructure.auth.web.LoginMethodController;
 import dev.justapie.kurumi.infrastructure.common.config.UseCaseConfiguration;
@@ -47,6 +48,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(classes = LoginMethodIntegrationTest.Fixture.class, properties = {
+        "PUBLIC_BASE_URL=https://kurumi.example:8443/",
         "spring.datasource.url=jdbc:h2:mem:login_methods;MODE=PostgreSQL",
         "spring.jpa.hibernate.ddl-auto=create-drop"
 })
@@ -58,7 +60,7 @@ class LoginMethodIntegrationTest {
     @EntityScan(basePackageClasses = LoginMethodEntity.class)
     @EnableJpaRepositories(basePackageClasses = JpaLoginMethodRepository.class)
     @Import({UseCaseConfiguration.class, LoginMethodConfiguration.class, LoginMethodRegistry.class,
-            PasswordProvider.class, LoginMethodController.class})
+            PasswordProvider.class, OAuth2Provider.class, LoginMethodController.class})
     static class Fixture {}
 
     private static final String PUBLIC = "/auth/methods";
@@ -76,7 +78,7 @@ class LoginMethodIntegrationTest {
         this.mvc = MockMvcBuilders.webAppContextSetup(context).build();
         this.admin = role(Permission.Super, true);
         this.jdbc.update("DELETE FROM login_methods");
-        this.insert("password", false);
+        this.insert("password", "PASSWORD", false);
         assertTrue(context.getBeansOfType(LoginMethodManager.class).isEmpty());
     }
 
@@ -86,8 +88,9 @@ class LoginMethodIntegrationTest {
         return Role.create(new RoleId("test"), "Test", permissions, active);
     }
 
-    private void insert(String id, boolean enabled) {
-        this.jdbc.update("INSERT INTO login_methods (id, enabled, created_at) VALUES (?, ?, CURRENT_TIMESTAMP)", id, enabled);
+    private void insert(String id, String type, boolean enabled) {
+        this.jdbc.update("INSERT INTO login_methods (id, type, enabled, created_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)",
+                id, type, enabled);
     }
 
     private int update(String id, String body) throws Exception {
@@ -116,7 +119,7 @@ class LoginMethodIntegrationTest {
     @Test
     @CaptureServiceLogs
     void enablingPasswordIsGlobalIdempotentAndCannotLockEveryoneOut(CapturedOutput output) throws Exception {
-        this.insert("retired", true);
+        this.insert("retired", "LEGACY", true);
         this.mvc.perform(get(PUBLIC)).andExpect(status().isOk()).andExpect(jsonPath("$.methods").isEmpty());
         assertFalse(this.access.isEnabled("retired"));
 
@@ -142,6 +145,59 @@ class LoginMethodIntegrationTest {
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(content().string("{\"methods\":[\"password\"]}"));
         assertEquals(1, output.getAll().lines().filter(line -> line.contains(CHANGE)).count());
+    }
+
+    @Test
+    void oauthProvidersFollowCommittedRowsWithoutRestarting() throws Exception {
+        assertTrue(this.access.getAvailableMethods().isEmpty());
+        assertFalse(this.access.isEnabled("company-sso"));
+        this.insert("company-sso", "OAUTH2", true);
+        this.insert("another_2", "OAUTH2", false);
+        this.insert("invalid/provider", "OAUTH2", true);
+
+        assertTrue(this.access.isEnabled("company-sso"));
+        assertFalse(this.access.isEnabled("another_2"));
+        assertFalse(this.access.isEnabled("invalid/provider"));
+        this.mvc.perform(get(PUBLIC)).andExpect(status().isOk())
+                .andExpect(content().string("{\"methods\":[\"company-sso\"]}"));
+        assertEquals(401, this.update("another_2", "{\"enabled\":true}"));
+
+        this.authorization.executeAsAuthenticated(Optional.of(this.admin), () -> {
+            var methods = this.access.getMethods();
+            assertEquals(List.of("another_2", "company-sso", "invalid/provider", "password"),
+                    methods.stream().map(LoginMethodStatus::id).toList());
+            assertTrue(methods.getFirst().supported());
+            assertTrue(methods.getFirst().configured());
+            assertFalse(methods.getFirst().available());
+            assertTrue(methods.get(1).available());
+            assertFalse(methods.get(2).supported());
+            this.mvc.perform(get(ADMIN).header("Host", "untrusted.example")
+                            .header("X-Forwarded-Host", "untrusted.example"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.methods[0].callbackUrl")
+                            .value("https://kurumi.example:8443/auth/oauth2/callback/another_2"))
+                    .andExpect(jsonPath("$.methods[1].callbackUrl")
+                            .value("https://kurumi.example:8443/auth/oauth2/callback/company-sso"))
+                    .andExpect(jsonPath("$.methods[2].callbackUrl").doesNotHaveJsonPath())
+                    .andExpect(jsonPath("$.methods[3].callbackUrl").doesNotHaveJsonPath());
+            assertEquals(409, this.update("company-sso", "{\"enabled\":false}"));
+            assertEquals(204, this.update("another_2", "{\"enabled\":true}"));
+            return null;
+        });
+        this.mvc.perform(get(PUBLIC)).andExpect(status().isOk())
+                .andExpect(content().string("{\"methods\":[\"another_2\",\"company-sso\"]}"));
+
+        this.jdbc.update("UPDATE login_methods SET type = 'LEGACY' WHERE id = 'another_2'");
+        assertFalse(this.access.isEnabled("another_2"));
+        assertEquals(Set.of("company-sso"), this.access.getAvailableMethods());
+        this.jdbc.update("DELETE FROM login_methods WHERE id = 'company-sso'");
+        assertFalse(this.access.isEnabled("company-sso"));
+        assertTrue(this.access.getAvailableMethods().isEmpty());
+        this.authorization.executeAsAuthenticated(Optional.of(this.admin), () -> {
+            assertEquals(404, this.update("company-sso", "{\"enabled\":true}"));
+            assertEquals(409, this.update("another_2", "{\"enabled\":true}"));
+            return null;
+        });
     }
 
     @Test
@@ -196,18 +252,16 @@ class LoginMethodIntegrationTest {
     }
 
     @Test
-    void concurrentDisablesLeaveOneAvailableMethod(@Autowired JpaLoginMethodRepository repository) throws Exception {
-        var registry = new LoginMethodRegistry(List.of(new PasswordProvider(), () -> "fixture"));
-        var access = this.authorization.protect(LoginMethodAccess.class, new LoginMethodManager(registry, repository));
+    void concurrentDisablesLeaveOneAvailableMethod() throws Exception {
         this.jdbc.update("UPDATE login_methods SET enabled = true");
-        this.insert("fixture", true);
+        this.insert("fixture", "OAUTH2", true);
         var barrier = new CyclicBarrier(2);
         try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
-            var attempts = registry.methods().stream().map(id -> workers.submit(() ->
+            var attempts = List.of("password", "fixture").stream().map(id -> workers.submit(() ->
                     this.authorization.executeAsAuthenticated(Optional.of(this.admin), () -> {
                         barrier.await(5, TimeUnit.SECONDS);
                         try {
-                            access.setEnabled(id, false);
+                            this.access.setEnabled(id, false);
                             return true;
                         } catch (LoginMethodException exception) {
                             assertEquals(LoginMethodException.Reason.LAST_AVAILABLE_METHOD, exception.reason());
@@ -216,6 +270,6 @@ class LoginMethodIntegrationTest {
                     }))).toList();
             assertNotEquals(attempts.getFirst().get(10, TimeUnit.SECONDS), attempts.getLast().get(10, TimeUnit.SECONDS));
         }
-        assertEquals(1, access.getAvailableMethods().size());
+        assertEquals(1, this.access.getAvailableMethods().size());
     }
 }

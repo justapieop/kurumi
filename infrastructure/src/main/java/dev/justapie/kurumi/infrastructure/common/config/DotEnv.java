@@ -1,5 +1,6 @@
 package dev.justapie.kurumi.infrastructure.common.config;
 
+import dev.justapie.kurumi.infrastructure.auth.providers.OAuth2Provider;
 import io.github.cdimascio.dotenv.Dotenv;
 import io.github.cdimascio.dotenv.DotenvException;
 import java.nio.file.Files;
@@ -45,6 +46,7 @@ public final class DotEnv implements EnvironmentPostProcessor, Ordered {
                 case "DB_USERNAME", "DB_PASSWORD", "REDIS_USERNAME", "REDIS_PASSWORD" -> true;
                 case "OPENBAO_SCHEME" -> value.equals("http") || value.equals("https");
                 case "KURUMI_TOKEN_ISSUER" -> !value.isBlank();
+                case "PUBLIC_BASE_URL" -> OAuth2Provider.isValidOrigin(value);
                 case "REDIS_URL" -> {
                     RedisEndpoint.parse(value);
                     yield true;

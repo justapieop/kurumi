@@ -13,6 +13,9 @@ public class DotEnvTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"spring.datasource.username=user",
+            "PUBLIC_BASE_URL=http://kurumi.example", "PUBLIC_BASE_URL=https://user:secret@kurumi.example",
+            "PUBLIC_BASE_URL=https://kurumi.example/path", "PUBLIC_BASE_URL=https://kurumi.example?redirect=a",
+            "PUBLIC_BASE_URL=https://kurumi.example:65536", "PUBLIC_BASE_URL=//kurumi.example",
             "SPRING_DATA_REDIS_PASSWORD=example", "DB_URL=postgresql://db/app?password=example",
             "DB_URL=postgresql://user:example@db/app", "DB_URL=jdbc:postgresql://db/app", "spring.config.import=file:other.env",
             "REDIS_HOST=localhost", "REDIS_PORT=6379", "SPRING_DATA_REDIS_PORT=65536",
@@ -22,6 +25,12 @@ public class DotEnvTest {
     public void rejectsUnsupportedSettings(String input) throws Exception {
         Path file = Files.writeString(this.directory.resolve(".env"), input);
         assertThrows(IllegalArgumentException.class, () -> DotEnv.read(file));
+    }
+
+    @Test
+    public void acceptsPublicOriginForOAuthCallbacks() throws Exception {
+        var file = Files.writeString(this.directory.resolve(".env"), "PUBLIC_BASE_URL=https://kurumi.example");
+        assertEquals("https://kurumi.example", DotEnv.read(file).getProperty("PUBLIC_BASE_URL"));
     }
 
     @Test
