@@ -41,11 +41,12 @@ public class MigrateTest {
             assertFalse(rows.next());
 
             var pending = this.h2Config("info").load().info().pending();
-            assertEquals(4, pending.length);
+            assertEquals(5, pending.length);
             assertEquals("V4__grant_login_methods_to_kurumi_runtime.sql", pending[0].getScript());
             assertEquals("V5__extend_login_methods_and_create_user_identities.sql", pending[1].getScript());
             assertEquals("V6__rename_user_identities_to_external_identities.sql", pending[2].getScript());
             assertEquals("V7__create_oauth_providers.sql", pending[3].getScript());
+            assertEquals("V8__limit_and_unlink_oauth_accounts.sql", pending[4].getScript());
         }
     }
 

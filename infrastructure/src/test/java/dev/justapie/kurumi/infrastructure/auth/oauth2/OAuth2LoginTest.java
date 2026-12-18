@@ -112,9 +112,11 @@ class OAuth2LoginTest {
         when(values.getAndDelete(anyString())).thenAnswer(call -> pending.remove(call.getArgument(0)));
 
         var methods = mock(LoginMethodAccess.class);
-        when(methods.isEnabled("team")).thenAnswer(call ->
-                db.queryForObject("SELECT enabled FROM login_methods WHERE id = 'team'", Boolean.class));
+        when(methods.isEnabled(anyString())).thenAnswer(call -> db.queryForObject(
+                "SELECT EXISTS (SELECT FROM login_methods WHERE id = ? AND enabled)", Boolean.class,
+                call.getArgument(0, String.class)));
         when(credentials.load("team")).thenReturn(new OAuth2Credentials("client", "secret"));
+        when(credentials.load("backup")).thenReturn(new OAuth2Credentials("backup-client", "backup-secret"));
         var beans = new StaticListableBeanFactory();
         beans.addBean("oauth", credentials);
         var runtime = new JdbcTemplate(postgres.getDatabase("oauth_test", "postgres"));
@@ -188,10 +190,26 @@ class OAuth2LoginTest {
         return parameters.get("state");
     }
 
+    private void linkBackup() {
+        db.execute("INSERT INTO login_methods (id, type, enabled) VALUES ('backup', 'OAUTH2', true)");
+        db.execute("""
+                INSERT INTO oauth_providers (provider_id, authorization_uri, token_uri, user_info_uri, user_id_attribute)
+                SELECT 'backup', authorization_uri, token_uri, user_info_uri, user_id_attribute
+                FROM oauth_providers WHERE provider_id = 'team'
+                """);
+        db.execute("INSERT INTO external_identities VALUES ('local', 'backup', '784')");
+    }
+
     @Test
     void linksToTheSignedInUserAndAllowsSubsequentLoginWithoutReplacingTheSession() throws Exception {
+        linkBackup();
+        db.execute("DELETE FROM external_identities WHERE provider = 'team'");
+        var redirect = mvc.perform(get("/auth/oauth2/authorize/backup").session(browser))
+                .andExpect(status().isFound()).andReturn().getResponse().getRedirectedUrl();
         provider("{\"uid\":784}");
-        callback(start().get("state"), 204);
+        mvc.perform(get("/auth/oauth2/callback/backup").session(browser)
+                        .param("state", params(URI.create(redirect).getRawQuery()).get("state")).param("code", "auth-code"))
+                .andExpect(status().isNoContent());
         server.verify();
         server.reset();
         var session = browser.getId();

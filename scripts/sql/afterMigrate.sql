@@ -18,6 +18,7 @@ BEGIN
     GRANT SELECT, UPDATE (enabled) ON TABLE login_methods TO kurumi_runtime;
     GRANT SELECT, INSERT ON TABLE external_identities TO kurumi_runtime;
     GRANT SELECT ON TABLE oauth_providers TO kurumi_runtime;
+    GRANT EXECUTE ON FUNCTION unlink_oauth_provider(text, text, text) TO kurumi_runtime;
 
     -- PostgreSQL can warn and apply only part of a GRANT.
     FOREACH required_privilege IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE'] LOOP
@@ -36,6 +37,9 @@ BEGIN
     END IF;
     IF NOT has_table_privilege('kurumi_runtime', 'oauth_providers', 'SELECT') THEN
         RAISE EXCEPTION 'kurumi_runtime requires SELECT on oauth_providers';
+    END IF;
+    IF NOT has_function_privilege('kurumi_runtime', 'unlink_oauth_provider(text,text,text)', 'EXECUTE') THEN
+        RAISE EXCEPTION 'kurumi_runtime requires EXECUTE on unlink_oauth_provider';
     END IF;
 END
 $$;

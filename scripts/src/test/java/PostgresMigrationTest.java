@@ -37,12 +37,17 @@ class PostgresMigrationTest {
                             'https://api.example/me', 'id')
                     """);
             admin.execute("CREATE ROLE leased_user LOGIN IN ROLE kurumi_runtime");
+            admin.execute("CREATE ROLE unprivileged NOLOGIN");
+            assertFalse(admin.executeQuery("""
+                    SELECT 1 WHERE has_function_privilege(
+                        'unprivileged', 'unlink_oauth_provider(text,text,text)', 'EXECUTE')
+                    """).next());
             try (var login = postgres.getDatabase("leased_user", "postgres").getConnection();
                  var sql = login.createStatement()) {
                 assertEquals(1, sql.executeUpdate("INSERT INTO roles (value) VALUES ('reader')"));
                 assertEquals(1, sql.executeUpdate("UPDATE roles SET active = true WHERE value = 'reader'"));
                 assertEquals(1, sql.executeUpdate("INSERT INTO users (value) VALUES ('alice')"));
-                assertEquals(1, sql.executeUpdate("UPDATE users SET state = 1 WHERE value = 'alice'"));
+                assertEquals(1, sql.executeUpdate("UPDATE users SET state = 1, suspended = false WHERE value = 'alice'"));
                 assertTrue(sql.executeQuery("SELECT * FROM login_methods FOR UPDATE").next());
                 assertTrue(sql.executeQuery("""
                         SELECT 1 FROM oauth_providers WHERE provider_id = 'example' AND scopes = ''
@@ -65,6 +70,9 @@ class PostgresMigrationTest {
                 assertDenied(sql, "UPDATE login_methods SET type = 'LEGACY' WHERE id = 'example'");
                 assertDenied(sql, "INSERT INTO login_methods (id, type) VALUES ('other', 'OAUTH2')");
                 assertDenied(sql, "UPDATE external_identities SET provider_account_id = 'changed'");
+                assertTrue(sql.executeQuery("""
+                        SELECT 1 WHERE unlink_oauth_provider('alice', 'example', 'example') = 'last_provider'
+                        """).next());
                 assertDenied(sql, "DELETE FROM external_identities");
                 assertDenied(sql, "DELETE FROM users");
                 assertDenied(sql, "CREATE TABLE other (id int)");
@@ -117,6 +125,7 @@ class PostgresMigrationTest {
                     ('bob', 'first', 'ABC')
                     """);
             assertSqlState("23505", sql, link + "('bob', 'first', 'abc')");
+            assertSqlState("23505", sql, link + "('alice', 'first', 'another')");
             assertSqlState("23503", sql, link + "('bob', 'password', 'other')");
             assertSqlState("23503", sql, link + "('bob', 'retired', 'other')");
             assertSqlState("23503", sql, link + "('bob', 'unknown', 'other')");
@@ -174,6 +183,27 @@ class PostgresMigrationTest {
     }
 
     @Test
+    void upgradeFromV7StopsOnDuplicateLinksWithoutChoosingAnAccount() throws Exception {
+        try (var postgres = EmbeddedPostgres.start();
+             var db = postgres.getPostgresDatabase().getConnection();
+             var sql = db.createStatement()) {
+            var source = postgres.getPostgresDatabase();
+            sql.execute("CREATE ROLE kurumi_runtime NOLOGIN");
+            Migrate.run(Migrate.config("migrate").dataSource(source).target("7").skipDefaultCallbacks(true), "migrate");
+            sql.execute("INSERT INTO users (value) VALUES ('alice')");
+            sql.execute("INSERT INTO login_methods (id, type) VALUES ('team', 'OAUTH2')");
+            sql.execute("INSERT INTO external_identities VALUES ('alice', 'team', '1'), ('alice', 'team', '2')");
+            var failure = assertThrows(FlywayException.class, () ->
+                    Migrate.run(Migrate.config("migrate").dataSource(source), "migrate"));
+            assertTrue(failure.getMessage().contains("Multiple external accounts"), failure::getMessage);
+            assertTrue(sql.executeQuery("SELECT 1 FROM external_identities HAVING count(*) = 2").next());
+            sql.execute("DELETE FROM external_identities WHERE provider_account_id = '2'");
+            Migrate.run(Migrate.config("migrate").dataSource(source), "migrate");
+            assertSqlState("23505", sql, "INSERT INTO external_identities VALUES ('alice', 'team', '3')");
+        }
+    }
+
+    @Test
     void upToDateDatabaseGetsGrantsWithoutRecreatingTheGroup() throws Exception {
         try (var postgres = EmbeddedPostgres.start();
              var db = postgres.getPostgresDatabase().getConnection();
@@ -197,6 +227,7 @@ class PostgresMigrationTest {
             assertTrue(admin.executeQuery("""
                     SELECT 1 WHERE has_table_privilege('kurumi_runtime', 'app.users', 'INSERT')
                     AND has_table_privilege('kurumi_runtime', 'app.roles', 'SELECT')
+                    AND has_function_privilege('kurumi_runtime', 'app.unlink_oauth_provider(text,text,text)', 'EXECUTE')
                     AND has_schema_privilege('kurumi_runtime', 'app', 'USAGE')
                     """).next());
         }
