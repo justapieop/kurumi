@@ -26,6 +26,10 @@ runtime group access to login method settings.
 [V5](scripts/sql/V5__extend_login_methods_and_create_user_identities.sql)
 adds a type to `login_methods` and creates `user_identities`
 for [OAuth account links](#oauth-account-links).
+[V6](scripts/sql/V6__rename_user_identities_to_external_identities.sql)
+renames that table to `external_identities` and preserves existing account links.
+[V7](scripts/sql/V7__create_oauth_providers.sql) creates `oauth_providers`
+for [OAuth provider settings](#oauth-provider-settings).
 Flyway records versions in `flyway_schema_history`
 and skips applied migrations. For an existing database without Flyway history,
 see [Adopting an existing schema](#adopting-an-existing-schema).
@@ -67,7 +71,8 @@ ensures the group has these privileges even when all versions are already instal
 | Current schema | `USAGE` |
 | `roles` and `users` | `SELECT`, `INSERT`, `UPDATE` |
 | `login_methods` | `SELECT`, `UPDATE (enabled)` |
-| `user_identities` | `SELECT`, `INSERT` |
+| `external_identities` | `SELECT`, `INSERT` |
+| `oauth_providers` | `SELECT` |
 
 The callbacks leave other grants intact and skip `--info`. If a required
 privilege is missing after the grants, the command fails. Correct the
@@ -100,7 +105,7 @@ The configured baseline version is 0 so V1 still runs and creates missing
 tables. It leaves existing tables intact. Hibernate reports any incompatible
 columns on startup. For subsequent migrations use the normal command.
 
-For future changes, add versioned SQL files such as `V6__add_user_email.sql`
+For future changes, add versioned SQL files such as `V8__add_user_email.sql`
 under `scripts/sql/`. Leave previously
 applied migrations unchanged so their recorded checksums stay valid.
 
@@ -392,21 +397,26 @@ to the configured registry. Only health is exposed through Actuator HTTP.
 
 ## Global login methods
 
-The only registered provider is `password`. A method is available when its
-provider is registered and its database row is enabled. The public list starts
-empty on a fresh installation. Enabling password makes it the last available
-method, so the API will then reject attempts to disable it.
+Kurumi supports the built-in `password` method and discovers OAuth 2.0
+providers directly from `login_methods` after migration V5. Each `OAUTH2`
+row defines a provider by its ID. Committed changes take effect on the next
+request without a restart or a separate Java class for each provider.
+
+IDs must match `[a-z][a-z0-9_-]{0,63}`. The ID `password` is reserved for
+the `PASSWORD` type. Invalid IDs and `LEGACY` rows appear as unsupported in
+the admin list. Only supported, enabled rows appear in the public list or
+count toward the safeguard against disabling the last available method.
+The public list starts empty on a fresh installation.
 
 | Request | Access | Result |
 | --- | --- | --- |
 | `GET /auth/methods` | Public | Available identifiers, for example `{"methods":["password"]}` |
-| `GET /admin/auth/methods` | Active role with `Permission.Super` | All registered or stored methods with `id`, `supported`, `configured`, `enabled`, `available` and `createdAt` |
+| `GET /admin/auth/methods` | Active role with `Permission.Super` | All registered or stored methods with `id`, `supported`, `configured`, `enabled`, `available`, `createdAt` and, for supported OAuth providers, `callbackUrl` |
 | `PUT /admin/auth/methods/{id}` | Active role with `Permission.Super` | Send `{"enabled":true}` or `{"enabled":false}` as JSON. Success and repeated requests return 204. |
 
-The admin routes require an authenticated Kurumi principal in the existing
-security context. This module provides configuration only. Until a trusted
-sign-in integration establishes that context, direct HTTP admin requests
-receive 401. A caller without the required permission receives 403.
+The admin routes require an authenticated Kurumi principal with the Super
+permission. Anonymous requests receive 401. A caller without that permission
+receives 403. OAuth sessions currently have no assigned role.
 
 Malformed settings return 400 and unknown identifiers return 404. A missing
 configuration row, enabling a method without a provider, or disabling the
@@ -417,6 +427,98 @@ login and reject the attempt if the check fails. Changes leave existing
 sessions alone. The `kurumi.audit.authentication` logger records the method
 identifier and new state after a successful commit.
 
+### OAuth provider settings
+
+Set `PUBLIC_BASE_URL` in the environment or root `.env` to the public HTTPS
+origin of Kurumi, for example `https://kurumi.example.com`. HTTP is accepted
+for localhost and loopback development. The admin list expands
+`/auth/oauth2/callback/{provider}` for each OAuth provider, including disabled
+ones. Without a public origin, it returns the path alone and authorization
+cannot start. Request headers never determine the callback host.
+
+Use a trusted operator account to insert provider settings. For example,
+replace the example endpoints with the provider's documented HTTPS URLs.
+
+```sql
+BEGIN;
+INSERT INTO login_methods (id, type) VALUES ('company-sso', 'OAUTH2');
+INSERT INTO oauth_providers (
+    provider_id, authorization_uri, token_uri, user_info_uri,
+    user_id_attribute, scopes, client_authentication_method
+) VALUES (
+    'company-sso', 'https://login.example.com/authorize',
+    'https://login.example.com/token', 'https://api.example.com/me',
+    'id', 'profile read:user', 'client_secret_basic'
+);
+COMMIT;
+```
+
+Register `https://kurumi.example.com/auth/oauth2/callback/company-sso` with
+the provider for this example. Use space-separated scopes or an empty string
+for no explicit scopes. The client authentication method defaults to
+`client_secret_basic` and also accepts `client_secret_post`. Store OAuth
+client credentials in OpenBao. Deleting a login method removes its settings.
+
+Apply migrations through V7 and the updated [AppRole policy](kurumi-policy.hcl)
+before enabling a provider. In the `kurumi-config` KV v2 mount, create
+`prod/oauth/company-sso` with nonempty string fields `CLIENT_ID` and
+`CLIENT_SECRET`. Substitute the exact login method ID for `company-sso`.
+The policy grants read access to `kurumi-config/data/prod/oauth/+`. To
+restrict access further, replace `+` with each permitted provider ID.
+Kurumi reuses its active PostgreSQL pool's OpenBao session in `prod`.
+The local profiles have no default credentials source and fail closed.
+
+The authorization server must support the OAuth 2.0 authorization code
+flow with S256 PKCE and a query-string callback. The access token must
+be a bearer token. The user info endpoint must return a JSON object
+containing a stable string or integer in the configured top-level
+`user_id_attribute`. The handler rejects the `openid` scope. Use public
+HTTPS hostnames and direct endpoints. Kurumi rejects local network
+destinations for back-channel requests and does not follow redirects.
+Restrict provider settings writes to trusted operators. Changing the token
+endpoint can redirect client credentials.
+
+Discovery still uses `login_methods` alone. Keep each method disabled until
+its configuration, credentials and account links are ready. For initial
+setup an operator can run
+
+```sql
+UPDATE login_methods SET enabled = true WHERE id = 'company-sso' AND type = 'OAUTH2';
+```
+
+### OAuth sign-in
+
+1. Navigate to `GET /auth/oauth2/authorize/company-sso`. Kurumi loads the
+   enabled provider from PostgreSQL, fetches its client credentials from
+   OpenBao and redirects the browser to the authorization endpoint.
+2. The provider redirects the same browser to
+   `GET /auth/oauth2/callback/company-sso`. Kurumi consumes the single-use
+   state, reloads the registration and verifies that it still matches the
+   original request. The client secret can rotate during the flow.
+3. Kurumi exchanges the code, retrieves the account ID and looks up the
+   exact provider and account ID in `external_identities`. Only linked,
+   active, unsuspended users can sign in. There is no automatic registration,
+   email matching or implicit account linking.
+4. Success returns HTTP 204, rotates the servlet session ID and stores the
+   local principal in the Spring Security session. The browser keeps the
+   HTTP-only session cookie. Provider tokens and the profile are discarded.
+   No Kurumi JWT or admin permission is issued.
+
+Redis holds the PKCE verifier and a registration fingerprint for up to five
+minutes under `kurumi::oauth2::` keys bound to the session, state and provider.
+Allow `SET` and `GETDEL` on that prefix (Redis 6.2+). Session cookies use
+`SameSite=Lax` and are secure in production. Use HTTPS and session affinity
+across replicas because the servlet session is local to the instance.
+Keep callback query strings out of proxy and access logs.
+
+| HTTP status | Meaning |
+| --- | --- |
+| 400 | Provider denied access, the response is malformed, state is expired or mismatched, or the registration changed |
+| 403 | Account is unlinked or ineligible |
+| 404 | Unknown or disabled login method |
+| 502 | Token exchange or user info request failed |
+| 503 | Provider configuration, credentials, public origin or storage unavailable |
+
 ### OAuth account links
 
 V5 preserves all login method settings. It assigns `PASSWORD` to the
@@ -424,14 +526,11 @@ V5 preserves all login method settings. It assigns `PASSWORD` to the
 `OAUTH2` for OAuth 2.0 providers. PostgreSQL generates `login_methods.oauth_provider`
 from the method ID only for these rows.
 
-Each `user_identities` row stores just the Kurumi `user_id`, the `provider`
+Each `external_identities` row stores just the Kurumi `user_id`, the `provider`
 ID and the provider's stable, case-sensitive `provider_account_id`.
 The same account ID can occur at different providers. Each provider and
 account ID pair can link to only one Kurumi user. Deleting a user removes
 that user's links.
-
-V5 adds no provider registrations or sign-in handlers. OAuth client
-credentials can be configured in OpenBao later.
 
 ## Token signing and verification
 
