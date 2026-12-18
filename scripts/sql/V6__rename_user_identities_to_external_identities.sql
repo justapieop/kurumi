@@ -1,0 +1,7 @@
+ALTER TABLE user_identities RENAME TO external_identities;
+
+ALTER TABLE external_identities RENAME CONSTRAINT user_identities_pkey TO external_identities_pkey;
+ALTER TABLE external_identities RENAME CONSTRAINT user_identities_user_id_fkey TO external_identities_user_id_fkey;
+ALTER TABLE external_identities RENAME CONSTRAINT user_identities_provider_fkey TO external_identities_provider_fkey;
+ALTER TABLE external_identities RENAME CONSTRAINT user_identities_provider_account_id_check TO external_identities_provider_account_id_check;
+ALTER INDEX user_identities_user_id RENAME TO external_identities_user_id;

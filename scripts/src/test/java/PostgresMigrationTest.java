@@ -40,19 +40,19 @@ class PostgresMigrationTest {
                 assertTrue(sql.executeQuery("SELECT * FROM login_methods FOR UPDATE").next());
                 assertEquals(1, sql.executeUpdate("UPDATE login_methods SET enabled = true WHERE id = 'password'"));
                 assertEquals(1, sql.executeUpdate("""
-                        INSERT INTO user_identities (user_id, provider, provider_account_id)
+                        INSERT INTO external_identities (user_id, provider, provider_account_id)
                         VALUES ('alice', 'example', '123')
                         """));
                 assertTrue(sql.executeQuery("""
-                        SELECT 1 FROM user_identities WHERE user_id = 'alice'
+                        SELECT 1 FROM external_identities WHERE user_id = 'alice'
                         AND provider = 'example' AND provider_account_id = '123'
                         """).next());
 
                 assertDenied(sql, "UPDATE login_methods SET id = 'changed'");
                 assertDenied(sql, "UPDATE login_methods SET type = 'LEGACY' WHERE id = 'example'");
                 assertDenied(sql, "INSERT INTO login_methods (id, type) VALUES ('other', 'OAUTH2')");
-                assertDenied(sql, "UPDATE user_identities SET provider_account_id = 'changed'");
-                assertDenied(sql, "DELETE FROM user_identities");
+                assertDenied(sql, "UPDATE external_identities SET provider_account_id = 'changed'");
+                assertDenied(sql, "DELETE FROM external_identities");
                 assertDenied(sql, "DELETE FROM users");
                 assertDenied(sql, "CREATE TABLE other (id int)");
                 assertDenied(sql, "SELECT * FROM flyway_schema_history");
@@ -71,7 +71,7 @@ class PostgresMigrationTest {
             sql.execute("UPDATE login_methods SET enabled = true WHERE id = 'password'");
             sql.execute("INSERT INTO login_methods (id) VALUES ('retired')");
             sql.execute("INSERT INTO users (value) VALUES ('alice'), ('bob')");
-            Migrate.run(Migrate.config("migrate").dataSource(source), "migrate");
+            Migrate.run(Migrate.config("migrate").dataSource(source).target("5").skipDefaultCallbacks(true), "migrate");
             assertTrue(sql.executeQuery("""
                     SELECT 1 FROM login_methods WHERE id = 'password' AND enabled AND type = 'PASSWORD'
                     """).next());
@@ -85,9 +85,20 @@ class PostgresMigrationTest {
             assertSqlState("23514", sql, "INSERT INTO login_methods (id, type) VALUES ('other', 'OIDC')");
             assertSqlState("23514", sql, "UPDATE login_methods SET type = 'OAUTH2' WHERE id = 'password'");
 
-            var link = "INSERT INTO user_identities (user_id, provider, provider_account_id) VALUES ";
+            sql.execute("""
+                    INSERT INTO user_identities (user_id, provider, provider_account_id)
+                    VALUES ('alice', 'first', 'abc')
+                    """);
+            Migrate.run(Migrate.config("migrate").dataSource(source), "migrate");
+            assertTrue(sql.executeQuery("""
+                    SELECT 1 FROM external_identities
+                    WHERE user_id = 'alice' AND provider = 'first' AND provider_account_id = 'abc'
+                    AND to_regclass('user_identities') IS NULL
+                    AND to_regclass('external_identities_user_id') IS NOT NULL
+                    """).next());
+
+            var link = "INSERT INTO external_identities (user_id, provider, provider_account_id) VALUES ";
             sql.execute(link + """
-                    ('alice', 'first', 'abc'),
                     ('alice', 'second', '123'),
                     ('bob', 'second', 'abc'),
                     ('bob', 'first', 'ABC')
@@ -101,9 +112,9 @@ class PostgresMigrationTest {
             assertSqlState("23503", sql, "UPDATE login_methods SET type = 'LEGACY' WHERE id = 'first'");
 
             Migrate.run(Migrate.config("migrate").dataSource(source), "migrate");
-            assertTrue(sql.executeQuery("SELECT 1 FROM user_identities HAVING count(*) = 4").next());
+            assertTrue(sql.executeQuery("SELECT 1 FROM external_identities HAVING count(*) = 4").next());
             sql.execute("DELETE FROM users WHERE value = 'alice'");
-            assertFalse(sql.executeQuery("SELECT 1 FROM user_identities WHERE user_id = 'alice'").next());
+            assertFalse(sql.executeQuery("SELECT 1 FROM external_identities WHERE user_id = 'alice'").next());
         }
     }
 

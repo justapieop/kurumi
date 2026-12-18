@@ -41,9 +41,10 @@ public class MigrateTest {
             assertFalse(rows.next());
 
             var pending = this.h2Config("info").load().info().pending();
-            assertEquals(2, pending.length);
+            assertEquals(3, pending.length);
             assertEquals("V4__grant_login_methods_to_kurumi_runtime.sql", pending[0].getScript());
             assertEquals("V5__extend_login_methods_and_create_user_identities.sql", pending[1].getScript());
+            assertEquals("V6__rename_user_identities_to_external_identities.sql", pending[2].getScript());
         }
     }
 
