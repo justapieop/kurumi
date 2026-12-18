@@ -1,0 +1,321 @@
+package dev.justapie.kurumi.infrastructure.auth.oauth2;
+
+import dev.justapie.kurumi.infrastructure.auth.LoginMethodAccess;
+import dev.justapie.kurumi.infrastructure.auth.providers.OAuth2Provider;
+import dev.justapie.kurumi.infrastructure.security.UseCaseAuthorization.KurumiPrincipal;
+import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.http.client.MockClientHttpRequest;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.client.RestClient;
+
+import java.net.URI;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Duration;
+import java.util.*;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+
+class OAuth2LoginTest {
+    private static final String START = "/auth/oauth2/authorize/team";
+    private static final String CALLBACK = "/auth/oauth2/callback/team";
+    private static final String BASE = "https://app.example";
+    private static EmbeddedPostgres postgres;
+    private static JdbcTemplate db;
+
+    private final MockHttpSession browser = new MockHttpSession();
+    private final OAuth2Credentials.Source credentials = mock(OAuth2Credentials.Source.class);
+    private final Map<String, String> pending = new HashMap<>();
+    private MockMvc mvc;
+    private MockRestServiceServer server;
+
+    @BeforeAll
+    static void migrate() throws Exception {
+        postgres = EmbeddedPostgres.start();
+        var source = postgres.getPostgresDatabase();
+        Flyway.configure().locations("filesystem:" + System.getProperty("kurumi.test.migrations"))
+                .dataSource(source).load().migrate();
+        try (var conn = source.getConnection(); var stmt = conn.createStatement()) {
+            stmt.execute("CREATE ROLE oauth_test LOGIN IN ROLE kurumi_runtime");
+        }
+        db = new JdbcTemplate(source);
+    }
+
+    @AfterAll
+    static void close() throws Exception {
+        if (postgres != null) postgres.close();
+    }
+
+    @RestController
+    static class SessionProbe {
+        @GetMapping("/probe")
+        String who() {
+            var auth = SecurityContextHolder.getContext().getAuthentication();
+            if (auth == null) return "anonymous";
+            assertInstanceOf(KurumiPrincipal.class, auth.getPrincipal());
+            assertTrue(auth.getAuthorities().isEmpty());
+            assertNull(auth.getCredentials());
+            return auth.getName();
+        }
+    }
+
+    @BeforeEach
+    @SuppressWarnings("unchecked")
+    void prepare() {
+        db.execute("TRUNCATE login_methods, users CASCADE");
+        db.execute("INSERT INTO login_methods (id, type, enabled) VALUES ('team', 'OAUTH2', true)");
+        db.execute("""
+                INSERT INTO oauth_providers (provider_id, authorization_uri, token_uri, user_info_uri,
+                    user_id_attribute, scopes) VALUES ('team', 'https://login.example/auth',
+                    'https://login.example/token', 'https://api.example/account', 'uid', 'read profile')
+                """);
+        db.execute("INSERT INTO users (value, state, suspended) VALUES ('local', 1, false)");
+        db.execute("INSERT INTO external_identities VALUES ('local', 'team', '784')");
+
+        var redis = mock(StringRedisTemplate.class);
+        ValueOperations<String, String> values = mock(ValueOperations.class);
+        when(redis.opsForValue()).thenReturn(values);
+        doAnswer(call -> pending.put(call.getArgument(0), call.getArgument(1)))
+                .when(values).set(anyString(), anyString(), eq(Duration.ofMinutes(5)));
+        when(values.getAndDelete(anyString())).thenAnswer(call -> pending.remove(call.getArgument(0)));
+
+        var methods = mock(LoginMethodAccess.class);
+        when(methods.isEnabled("team")).thenAnswer(call ->
+                db.queryForObject("SELECT enabled FROM login_methods WHERE id = 'team'", Boolean.class));
+        when(credentials.load("team")).thenReturn(new OAuth2Credentials("client", "secret"));
+        var beans = new StaticListableBeanFactory();
+        beans.addBean("oauth", credentials);
+        var registrations = new OAuth2Registrations(methods, new OAuth2Provider(BASE),
+                new JdbcTemplate(postgres.getDatabase("oauth_test", "postgres")),
+                beans.getBeanProvider(OAuth2Credentials.Source.class));
+        var builder = RestClient.builder();
+        server = MockRestServiceServer.bindTo(builder).build();
+        var configuration = new OAuth2Configuration();
+        var contexts = configuration.sessionContexts();
+        var controller = new OAuth2LoginController(registrations, new OAuth2State(redis), new OAuth2Http(builder), contexts);
+        mvc = MockMvcBuilders.standaloneSetup(controller, new SessionProbe())
+                .addFilters(configuration.sessionAuthentication(contexts)).build();
+    }
+
+    private static Map<String, String> params(String form) {
+        var result = new HashMap<String, String>();
+        for (var item : form.split("&")) {
+            var parts = item.split("=", 2);
+            assertNull(result.put(parts[0], URLDecoder.decode(parts[1], StandardCharsets.UTF_8)));
+        }
+        return result;
+    }
+
+    private Map<String, String> start() throws Exception {
+        var response = mvc.perform(get(START).session(browser)).andExpect(status().isFound())
+                .andExpect(header().string("Cache-Control", "no-store")).andReturn().getResponse();
+        var location = URI.create(response.getRedirectedUrl());
+        assertEquals("login.example", location.getHost());
+        assertFalse(location.toString().contains("secret"));
+        var params = params(location.getRawQuery());
+        assertEquals("client", params.get("client_id"));
+        assertEquals("code", params.get("response_type"));
+        assertEquals(BASE + CALLBACK, params.get("redirect_uri"));
+        assertEquals("S256", params.get("code_challenge_method"));
+        assertFalse(params.containsKey("code_verifier"));
+        assertFalse(pending.toString().contains("secret"));
+        return params;
+    }
+
+    private void provider(String userInfo) {
+        server.expect(requestTo("https://login.example/token")).andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess("""
+                        {"access_token":"temporary","token_type":"Bearer","expires_in":300}
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://api.example/account")).andExpect(method(HttpMethod.GET))
+                .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer temporary"))
+                .andRespond(withSuccess(userInfo, MediaType.APPLICATION_JSON));
+    }
+
+    private void callback(String state, int expected) throws Exception {
+        mvc.perform(get(CALLBACK).session(browser).param("state", state).param("code", "auth-code"))
+                .andExpect(status().is(expected)).andExpect(content().string(""));
+    }
+
+    @Test
+    void authenticatesOnlyTheLinkedLocalUserWithPkceAndFreshCredentials() throws Exception {
+        var before = browser.getId();
+        var parameters = start();
+        assertEquals(Set.of("read", "profile"), Set.of(parameters.get("scope").split(" ")));
+        when(credentials.load("team")).thenReturn(new OAuth2Credentials("client", "rotated"));
+        server.expect(requestTo("https://login.example/token")).andExpect(method(HttpMethod.POST))
+                .andExpect(header(HttpHeaders.AUTHORIZATION, "Basic " + Base64.getEncoder()
+                        .encodeToString("client:rotated".getBytes(StandardCharsets.UTF_8))))
+                .andExpect(request -> {
+                    var form = params(((MockClientHttpRequest) request).getBodyAsString());
+                    assertEquals("auth-code", form.get("code"));
+                    assertEquals("authorization_code", form.get("grant_type"));
+                    assertEquals(BASE + CALLBACK, form.get("redirect_uri"));
+                    assertFalse(form.containsKey("client_secret"));
+                    var verifier = form.get("code_verifier");
+                    assertNotNull(verifier);
+                    assertEquals(parameters.get("code_challenge"), challenge(verifier));
+                }).andRespond(withSuccess("""
+                        {"access_token":"temporary","token_type":"Bearer","expires_in":300}
+                        """, MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://api.example/account"))
+                .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer temporary"))
+                .andRespond(withSuccess("{\"uid\":784,\"id\":\"ignored\"}", MediaType.APPLICATION_JSON));
+        callback(parameters.get("state"), 204);
+        assertNotEquals(before, browser.getId());
+        assertTrue(pending.isEmpty());
+        server.verify();
+        mvc.perform(get("/probe").session(browser)).andExpect(content().string("local"));
+        assertNull(SecurityContextHolder.getContext().getAuthentication());
+        callback(parameters.get("state"), 400);
+    }
+
+    private static String challenge(String verifier) {
+        try {
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(
+                    MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII)));
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    @Test
+    void supportsPostAuthenticationWithoutScopes() throws Exception {
+        db.execute("UPDATE oauth_providers SET scopes = '', client_authentication_method = 'client_secret_post'");
+        var attempt = start();
+        assertFalse(attempt.containsKey("scope"));
+        server.expect(requestTo("https://login.example/token")).andExpect(request -> {
+            assertNull(request.getHeaders().getFirst(HttpHeaders.AUTHORIZATION));
+            var form = params(((MockClientHttpRequest) request).getBodyAsString());
+            assertEquals("client", form.get("client_id"));
+            assertEquals("secret", form.get("client_secret"));
+        }).andRespond(withSuccess("{\"access_token\":\"temp\",\"token_type\":\"Bearer\"}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://api.example/account"))
+                .andRespond(withSuccess("{\"uid\":\"784\"}", MediaType.APPLICATION_JSON));
+        callback(attempt.get("state"), 204);
+        server.verify();
+    }
+
+    @Test
+    void bindsStateToTheBrowserAndProviderAndConsumesItOnDenial() throws Exception {
+        var state = start().get("state");
+        mvc.perform(get(CALLBACK).session(new MockHttpSession()).param("state", state).param("code", "a"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/auth/oauth2/callback/different").session(browser).param("state", state).param("code", "a"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get(CALLBACK).session(browser).param("state", state).param("error", "access_denied"))
+                .andExpect(status().isBadRequest());
+        callback(state, 400);
+        verify(credentials, times(1)).load("team");
+        assertTrue(pending.isEmpty());
+    }
+
+    @Test
+    void rejectsConfigurationChangesAndDisabledProvidersBeforeCallingTokenEndpoint() throws Exception {
+        var state = start().get("state");
+        db.execute("UPDATE oauth_providers SET token_uri = 'https://different.example/token'");
+        callback(state, 400);
+        state = start().get("state");
+        db.execute("UPDATE login_methods SET enabled = false");
+        callback(state, 404);
+        mvc.perform(get("/auth/oauth2/authorize/unknown")).andExpect(status().isNotFound());
+        verify(credentials, times(3)).load("team");
+    }
+
+    @Test
+    void expiredStateAndDuplicateParametersCannotReachTokenExchange() throws Exception {
+        var state = start().get("state");
+        pending.clear();
+        callback(state, 400);
+        var next = start().get("state");
+        mvc.perform(get(CALLBACK).session(browser).param("state", next).param("code", "one", "two"))
+                .andExpect(status().isBadRequest());
+        callback(next, 400);
+        verify(credentials, times(2)).load("team");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "{\"uid\":null}", "{\"uid\":true}", "{\"uid\":\" \"}", "{\"uid\":{}}"})
+    void neverFallsBackToAnotherIdentifier(String profile) throws Exception {
+        provider(profile);
+        callback(start().get("state"), 502);
+        server.verify();
+        mvc.perform(get("/probe").session(browser)).andExpect(content().string("anonymous"));
+    }
+
+    @Test
+    void rejectsUnlinkedAccountWithoutCreatingOrLinkingAUser() throws Exception {
+        provider("{\"uid\":\"other\",\"email\":\"local@example.com\"}");
+        callback(start().get("state"), 403);
+        server.verify();
+        mvc.perform(get("/probe").session(browser)).andExpect(content().string("anonymous"));
+        assertEquals(1, db.queryForObject("SELECT count(*) FROM users", Integer.class));
+        assertEquals(1, db.queryForObject("SELECT count(*) FROM external_identities", Integer.class));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"suspended = true", "state = 2", "state = 0"})
+    void rejectsInactiveUser(String restriction) throws Exception {
+        db.execute("UPDATE users SET " + restriction);
+        provider("{\"uid\":\"784\"}");
+        callback(start().get("state"), 403);
+        server.verify();
+    }
+
+    @Test
+    void missingCredentialsAndUntrustedEndpointsFailClosed() throws Exception {
+        db.execute("UPDATE oauth_providers SET scopes = 'openid profile'");
+        mvc.perform(get(START)).andExpect(status().isServiceUnavailable());
+        db.execute("UPDATE oauth_providers SET scopes = 'profile'");
+        db.execute("UPDATE oauth_providers SET token_uri = 'https://127.0.0.1/token'");
+        mvc.perform(get(START)).andExpect(status().isServiceUnavailable());
+        verifyNoInteractions(credentials);
+        db.execute("UPDATE oauth_providers SET token_uri = 'https://login.example/token'");
+        when(credentials.load("team")).thenThrow(new IllegalStateException("secret"));
+        mvc.perform(get(START)).andExpect(status().isServiceUnavailable()).andExpect(content().string(""));
+    }
+
+    @Test
+    void rejectsLocalDestinationsAtConnectTime() {
+        var resolver = new OAuth2Configuration.PublicDns();
+        assertThrows(java.net.UnknownHostException.class, () -> resolver.resolve("127.0.0.1"));
+        assertThrows(java.net.UnknownHostException.class, () -> resolver.resolve("169.254.169.254"));
+        assertThrows(java.net.UnknownHostException.class, () -> resolver.resolve("10.0.0.1"));
+        assertThrows(java.net.UnknownHostException.class, () -> resolver.resolve("::1"));
+    }
+
+    @Test
+    void neverFollowsProviderRedirectsOrReturnsProviderErrors() throws Exception {
+        server.expect(requestTo("https://login.example/token")).andRespond(withStatus(
+                org.springframework.http.HttpStatus.FOUND).location(URI.create("https://other.example")));
+        callback(start().get("state"), 502);
+        server.verify();
+    }
+}
