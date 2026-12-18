@@ -479,7 +479,7 @@ Restrict provider settings writes to trusted operators. Changing the token
 endpoint can redirect client credentials.
 
 Discovery still uses `login_methods` alone. Keep each method disabled until
-its configuration, credentials and account links are ready. For initial
+its configuration and credentials are ready. For initial
 setup an operator can run
 
 ```sql
@@ -520,6 +520,37 @@ Keep callback query strings out of proxy and access logs.
 | 503 | Provider configuration, credentials, public origin or storage unavailable |
 
 ### OAuth account links
+
+Sign in to Kurumi first. From a page served at `PUBLIC_BASE_URL`, submit a
+form to `POST /auth/oauth2/link/{provider}`. For example, to add company SSO
+as a sign-in method for the current user, use
+
+```html
+<form method="post" action="/auth/oauth2/link/company-sso">
+  <button type="submit">Link company SSO</button>
+</form>
+```
+
+Kurumi checks the browser's `Origin` against `PUBLIC_BASE_URL` and returns
+HTTP 303 to the provider. After authorization, the browser returns to the
+same `GET /auth/oauth2/callback/{provider}` used for sign-in. The single-use
+state binds the linking request to the original session, Kurumi user and
+provider for five minutes. The local user comes from the authenticated
+session and the external ID comes from the provider's user info response.
+
+Success returns HTTP 204 and preserves the current session. Linking the
+same account again is safe. A link owned by another user cannot be moved.
+Ordinary sign-in still rejects unlinked accounts. A user who cannot sign in
+yet needs a separate way to establish their first credential.
+
+| HTTP status | Linking outcome |
+| --- | --- |
+| 400 | Missing, expired, replayed or mismatched state, or authorization denied |
+| 401 | No authenticated Kurumi user in the session |
+| 403 | Missing or invalid origin, or ineligible account |
+| 409 | Provider account already linked to another user |
+
+#### Storage
 
 V5 preserves all login method settings. It assigns `PASSWORD` to the
 `password` row and `LEGACY` to all other existing rows. Set the type to
