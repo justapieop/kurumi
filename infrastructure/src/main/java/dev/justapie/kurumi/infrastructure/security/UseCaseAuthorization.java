@@ -141,20 +141,24 @@ public final class UseCaseAuthorization {
     @RequiredArgsConstructor(access = lombok.AccessLevel.PRIVATE)
     public static final class KurumiPrincipal implements AuthenticatedPrincipal {
         @NonNull private final Optional<Role> role;
-        private final String name;
+        private final Optional<UserId> userId;
         private final Map<Permission, Boolean> decisions = new EnumMap<>(Permission.class);
 
         public KurumiPrincipal(Optional<Role> role) {
-            this(role, "authenticated");
+            this(role, Optional.empty());
         }
 
         public KurumiPrincipal(UserId user) {
-            this(Optional.empty(), user.value());
+            this(Optional.empty(), Optional.of(user));
+        }
+
+        public Optional<UserId> userId() {
+            return this.userId;
         }
 
         @Override
         public String getName() {
-            return this.name;
+            return this.userId.map(UserId::value).orElse("authenticated");
         }
 
         private synchronized boolean hasPermission(Permission permission) {
