@@ -506,6 +506,38 @@ setup an operator can run
 UPDATE login_methods SET enabled = true WHERE id = 'company-sso' AND type = 'OAUTH2';
 ```
 
+### OAuth registration
+
+Signed-out users can register through any enabled OAuth provider. Submit
+a same-origin form from `PUBLIC_BASE_URL` to `POST /auth/oauth2/register/{provider}`.
+
+```html
+<form method="post" action="/auth/oauth2/register/company-sso">
+  <button type="submit">Register with company SSO</button>
+</form>
+```
+
+Kurumi checks the browser's `Origin` and sends an HTTP 303 redirect to
+the provider. Registration uses PKCE and the same
+`GET /auth/oauth2/callback/{provider}` as sign-in. The single-use state
+in Redis binds the registration to the session and provider for five
+minutes. Callback parameters cannot turn a sign-in into a registration.
+
+On success, Kurumi generates a local user ID and creates the user and
+their first `external_identities` link atomically. Only the provider ID
+and its stable account ID are associated with the new user. Kurumi never
+matches accounts by email or stores provider tokens or profiles.
+
+The callback returns HTTP 201 with `{"state":"UNVERIFIED"}` and leaves
+the browser signed out. Approval is a separate step. Until the user is
+`ACTIVE` and unsuspended, sign-in returns HTTP 403. Approval does not
+create a session, so the user must sign in after approval.
+
+The registration endpoint returns HTTP 403 for a missing or mismatched
+origin. Registration returns HTTP 409 if the browser is already signed
+in or the provider account already has a link, including a link to a
+pending or suspended user. Existing accounts and links stay unchanged.
+
 ### OAuth sign-in
 
 1. Navigate to `GET /auth/oauth2/authorize/company-sso`. Kurumi loads the
@@ -561,8 +593,8 @@ session and the external ID comes from the provider's user info response.
 Success returns HTTP 204 and preserves the current session. Each Kurumi
 user can link one account per provider. Linking the same account again
 is safe. To change accounts at a provider, unlink the existing one first.
-Ordinary sign-in still rejects unlinked accounts. A user who cannot sign in
-yet needs a separate way to establish their first credential.
+Ordinary sign-in still rejects unlinked accounts. New users can establish
+their first link through [OAuth registration](#oauth-registration).
 
 | HTTP status | Linking outcome |
 | --- | --- |
