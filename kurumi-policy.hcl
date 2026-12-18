@@ -2,6 +2,10 @@ path "kurumi-config/data/prod/resources" {
   capabilities = ["read"]
 }
 
+path "kurumi-config/data/prod/oauth/+" {
+  capabilities = ["read"]
+}
+
 path "kurumi-config/data/prod/postgres" {
   capabilities = ["read"]
 }
