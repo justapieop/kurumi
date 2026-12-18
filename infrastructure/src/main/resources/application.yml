@@ -32,6 +32,12 @@ spring:
 server:
   port: ${PORT:8080}
   shutdown: graceful
+  servlet:
+    session:
+      tracking-modes: cookie
+      cookie:
+        http-only: true
+        same-site: lax
 
 logging:
   level:

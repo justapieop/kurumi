@@ -5,6 +5,7 @@ import dev.justapie.kurumi.application.annotations.RequireAuthentication;
 import dev.justapie.kurumi.application.annotations.RequirePermission;
 import dev.justapie.kurumi.domain.role.Permission;
 import dev.justapie.kurumi.domain.role.Role;
+import dev.justapie.kurumi.domain.user.UserId;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -21,6 +22,7 @@ import org.springframework.security.authorization.AuthorizationManager;
 import org.springframework.security.authorization.AuthorizationResult;
 import org.springframework.security.authorization.method.AuthorizationManagerBeforeMethodInterceptor;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.AuthenticatedPrincipal;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.lang.reflect.Method;
@@ -136,10 +138,24 @@ public final class UseCaseAuthorization {
         }
     }
 
-    @RequiredArgsConstructor
-    public static final class KurumiPrincipal {
+    @RequiredArgsConstructor(access = lombok.AccessLevel.PRIVATE)
+    public static final class KurumiPrincipal implements AuthenticatedPrincipal {
         @NonNull private final Optional<Role> role;
+        private final String name;
         private final Map<Permission, Boolean> decisions = new EnumMap<>(Permission.class);
+
+        public KurumiPrincipal(Optional<Role> role) {
+            this(role, "authenticated");
+        }
+
+        public KurumiPrincipal(UserId user) {
+            this(Optional.empty(), user.value());
+        }
+
+        @Override
+        public String getName() {
+            return this.name;
+        }
 
         private synchronized boolean hasPermission(Permission permission) {
             return this.decisions.computeIfAbsent(permission,
