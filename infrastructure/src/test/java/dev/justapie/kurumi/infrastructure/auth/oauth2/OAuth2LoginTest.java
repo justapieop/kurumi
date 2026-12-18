@@ -33,6 +33,9 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -50,6 +53,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class OAuth2LoginTest {
     private static final String START = "/auth/oauth2/authorize/team";
     private static final String LINK = "/auth/oauth2/link/team";
+    private static final String LINKS = "/auth/oauth2/links";
+    private static final String UNLINK = "/auth/oauth2/unlink/team";
     private static final String CALLBACK = "/auth/oauth2/callback/team";
     private static final String BASE = "https://app.example";
     private static EmbeddedPostgres postgres;
@@ -301,6 +306,119 @@ class OAuth2LoginTest {
         server.verify();
         mvc.perform(get("/probe").session(browser)).andExpect(content().string("another"));
         assertEquals("local", db.queryForObject("SELECT user_id FROM external_identities", String.class));
+    }
+
+    @Test
+    void refusesASecondAccountFromTheSameProviderWithoutReplacingTheFirst() throws Exception {
+        authenticate(new KurumiPrincipal(new UserId("local")));
+        provider("{\"uid\":\"second\"}");
+        callback(startLink(), 409);
+        server.verify();
+        assertEquals("784", db.queryForObject("SELECT provider_account_id FROM external_identities", String.class));
+    }
+
+    @Test
+    void listsAndUnlinksOnlyTheCurrentUsersProvidersAndBlocksSubsequentSignIn() throws Exception {
+        linkBackup();
+        db.execute("INSERT INTO users (value, state, suspended) VALUES ('another', 1, false)");
+        db.execute("INSERT INTO external_identities VALUES ('another', 'team', 'other-id')");
+        authenticate(new KurumiPrincipal(new UserId("local")));
+        var context = browser.getAttribute(SPRING_SECURITY_CONTEXT_KEY);
+        mvc.perform(get(LINKS).session(browser)).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(content().string("[\"backup\",\"team\"]"));
+        mvc.perform(post(UNLINK).session(browser).header("Origin", BASE)
+                        .param("user_id", "another").param("provider_account_id", "other-id"))
+                .andExpect(status().isNoContent()).andExpect(content().string(""));
+        assertSame(context, browser.getAttribute(SPRING_SECURITY_CONTEXT_KEY));
+        mvc.perform(get(LINKS).session(browser)).andExpect(content().string("[\"backup\"]"));
+        mvc.perform(post(UNLINK).session(browser).header("Origin", BASE)).andExpect(status().isNotFound());
+        assertEquals("another", db.queryForObject(
+                "SELECT user_id FROM external_identities WHERE provider = 'team'", String.class));
+        verify(credentials, never()).load("team");
+        browser.removeAttribute(SPRING_SECURITY_CONTEXT_KEY);
+        provider("{\"uid\":784}");
+        callback(start().get("state"), 403);
+        server.verify();
+    }
+
+    @Test
+    void requiresActiveUserAndSameOriginPostForUnlinking() throws Exception {
+        linkBackup();
+        mvc.perform(get(LINKS).session(browser)).andExpect(status().isUnauthorized());
+        mvc.perform(post(UNLINK).session(browser).header("Origin", BASE)).andExpect(status().isUnauthorized());
+        authenticate(new KurumiPrincipal(Optional.empty()));
+        mvc.perform(post(UNLINK).session(browser).header("Origin", BASE)).andExpect(status().isUnauthorized());
+        authenticate(new KurumiPrincipal(new UserId("local")));
+        mvc.perform(get(UNLINK).session(browser)).andExpect(status().isMethodNotAllowed());
+        mvc.perform(post(UNLINK).session(browser)).andExpect(status().isForbidden());
+        mvc.perform(post(UNLINK).session(browser).header("Origin", BASE + ".evil")).andExpect(status().isForbidden());
+        db.execute("UPDATE users SET suspended = true");
+        mvc.perform(post(UNLINK).session(browser).header("Origin", BASE)).andExpect(status().isForbidden());
+        mvc.perform(get(LINKS).session(browser)).andExpect(status().isForbidden());
+        assertEquals(2, db.queryForObject("SELECT count(*) FROM external_identities", Integer.class));
+        verifyNoInteractions(credentials);
+    }
+
+    @Test
+    void keepsTheLastSignInMethodDespiteEnabledPasswordOrDisabledBackup() throws Exception {
+        authenticate(new KurumiPrincipal(new UserId("local")));
+        db.execute("INSERT INTO login_methods (id, type, enabled) VALUES ('password', 'PASSWORD', true)");
+        mvc.perform(post(UNLINK).session(browser).header("Origin", BASE)).andExpect(status().isConflict());
+        linkBackup();
+        db.execute("UPDATE login_methods SET enabled = false WHERE id = 'backup'");
+        mvc.perform(post(UNLINK).session(browser).header("Origin", BASE)).andExpect(status().isConflict());
+        assertEquals(2, db.queryForObject("SELECT count(*) FROM external_identities", Integer.class));
+        verifyNoInteractions(credentials);
+    }
+
+    @Test
+    void canUnlinkDisabledProviderAndLinkADifferentAccountLater() throws Exception {
+        linkBackup();
+        authenticate(new KurumiPrincipal(new UserId("local")));
+        db.execute("UPDATE login_methods SET enabled = false WHERE id = 'team'");
+        mvc.perform(post(UNLINK).session(browser).header("Origin", BASE)).andExpect(status().isNoContent());
+        verify(credentials, never()).load("team");
+        db.execute("UPDATE login_methods SET enabled = true WHERE id = 'team'");
+        provider("{\"uid\":\"replacement\"}");
+        callback(startLink(), 204);
+        server.verify();
+        assertEquals("replacement", db.queryForObject(
+                "SELECT provider_account_id FROM external_identities WHERE provider = 'team'", String.class));
+    }
+
+    @Test
+    void checksAlternativeCredentialsAndRechecksEnablementBeforeDeleting() throws Exception {
+        linkBackup();
+        authenticate(new KurumiPrincipal(new UserId("local")));
+        when(credentials.load("backup")).thenThrow(new IllegalStateException("missing")).thenAnswer(call -> {
+            db.execute("UPDATE login_methods SET enabled = false WHERE id = 'backup'");
+            return new OAuth2Credentials("client", "secret");
+        });
+        mvc.perform(post(UNLINK).session(browser).header("Origin", BASE)).andExpect(status().isServiceUnavailable());
+        mvc.perform(post(UNLINK).session(browser).header("Origin", BASE)).andExpect(status().isConflict());
+        assertEquals(2, db.queryForObject("SELECT count(*) FROM external_identities", Integer.class));
+    }
+
+    @Test
+    void concurrentUnlinksLeaveOneSignInMethod() throws Exception {
+        linkBackup();
+        authenticate(new KurumiPrincipal(new UserId("local")));
+        var other = new MockHttpSession();
+        other.setAttribute(SPRING_SECURITY_CONTEXT_KEY, browser.getAttribute(SPRING_SECURITY_CONTEXT_KEY));
+        var ready = new CyclicBarrier(2);
+        when(credentials.load(anyString())).thenAnswer(call -> {
+            ready.await(10, TimeUnit.SECONDS);
+            return new OAuth2Credentials("client", "secret");
+        });
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = pool.submit(() -> mvc.perform(post(UNLINK).session(browser).header("Origin", BASE))
+                    .andReturn().getResponse().getStatus());
+            var second = pool.submit(() -> mvc.perform(post("/auth/oauth2/unlink/backup")
+                    .session(other).header("Origin", BASE)).andReturn().getResponse().getStatus());
+            assertEquals(Set.of(204, 409), Set.of(first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS)));
+        }
+        assertEquals(1, db.queryForObject("SELECT count(*) FROM external_identities", Integer.class));
     }
 
     @Test
