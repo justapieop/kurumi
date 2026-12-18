@@ -14,6 +14,7 @@ import org.springframework.stereotype.Component;
 import java.net.URI;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 
 import static org.springframework.http.HttpStatus.*;
@@ -26,9 +27,22 @@ final class OAuth2Registrations {
     private final JdbcTemplate database;
     private final ObjectProvider<OAuth2Credentials.Source> credentials;
 
-    ClientRegistration loadForLink(String id, String origin) {
+    void requireSameOrigin(String origin) {
         if (!this.provider.matchesOrigin(origin)) throw new OAuth2LoginFailure(FORBIDDEN);
-        return load(id);
+    }
+
+    // Validate a remaining sign-in route before acquiring any database locks.
+    String alternative(List<String> linked, String removing) {
+        var failure = CONFLICT;
+        for (var id : linked) {
+            if (id.equals(removing)) continue;
+            try {
+                return load(id).getRegistrationId();
+            } catch (OAuth2LoginFailure unavailable) {
+                if (unavailable.status != NOT_FOUND) failure = unavailable.status;
+            }
+        }
+        throw new OAuth2LoginFailure(failure);
     }
 
     ClientRegistration load(String id) {

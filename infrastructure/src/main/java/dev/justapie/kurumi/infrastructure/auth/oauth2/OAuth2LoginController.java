@@ -49,8 +49,27 @@ final class OAuth2LoginController {
     ResponseEntity<Void> link(@PathVariable String provider, HttpServletRequest request,
                               @RequestHeader(value = "Origin", required = false) String origin) {
         var user = currentUser();
-        var client = this.registrations.loadForLink(provider, origin);
-        return begin(client, request, Optional.of(user));
+        this.registrations.requireSameOrigin(origin);
+        return begin(this.registrations.load(provider), request, Optional.of(user));
+    }
+
+    @GetMapping("/auth/oauth2/links")
+    ResponseEntity<List<String>> links() {
+        return reply(OK).body(this.accounts.linkedProviders(currentUser()));
+    }
+
+    @PostMapping("/auth/oauth2/unlink/{provider}")
+    ResponseEntity<Void> unlink(@PathVariable String provider,
+                                @RequestHeader(value = "Origin", required = false) String origin) {
+        var user = currentUser();
+        this.registrations.requireSameOrigin(origin);
+        var linked = this.accounts.linkedProviders(user);
+        if (!LoginMethodRegistry.isValid(provider) || !linked.contains(provider)) {
+            throw new OAuth2LoginFailure(NOT_FOUND);
+        }
+        var alternative = this.registrations.alternative(linked, provider);
+        this.accounts.unlink(user, provider, alternative);
+        return reply(NO_CONTENT).build();
     }
 
     private ResponseEntity<Void> begin(ClientRegistration client, HttpServletRequest request, Optional<UserId> linkTo) {
