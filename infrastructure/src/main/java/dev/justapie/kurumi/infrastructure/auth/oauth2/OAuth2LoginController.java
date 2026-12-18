@@ -1,5 +1,6 @@
 package dev.justapie.kurumi.infrastructure.auth.oauth2;
 
+import dev.justapie.kurumi.domain.user.UserId;
 import dev.justapie.kurumi.infrastructure.auth.LoginMethodRegistry;
 import dev.justapie.kurumi.infrastructure.auth.providers.OAuth2Provider;
 import dev.justapie.kurumi.infrastructure.security.UseCaseAuthorization.KurumiPrincipal;
@@ -20,10 +21,13 @@ import org.springframework.security.web.context.HttpSessionSecurityContextReposi
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
 import java.util.List;
+import java.util.Optional;
 
 import static org.springframework.http.HttpStatus.*;
 
@@ -31,20 +35,33 @@ import static org.springframework.http.HttpStatus.*;
 @RequiredArgsConstructor
 final class OAuth2LoginController {
     private final OAuth2Registrations registrations;
+    private final OAuth2Accounts accounts;
     private final OAuth2State attempts;
     private final OAuth2Http http;
     private final HttpSessionSecurityContextRepository contexts;
 
     @GetMapping("/auth/oauth2/authorize/{provider}")
     ResponseEntity<Void> authorize(@PathVariable String provider, HttpServletRequest request) {
-        var client = this.registrations.load(provider);
+        return begin(this.registrations.load(provider), request, Optional.empty());
+    }
+
+    @PostMapping("/auth/oauth2/link/{provider}")
+    ResponseEntity<Void> link(@PathVariable String provider, HttpServletRequest request,
+                              @RequestHeader(value = "Origin", required = false) String origin) {
+        var user = currentUser();
+        var client = this.registrations.loadForLink(provider, origin);
+        return begin(client, request, Optional.of(user));
+    }
+
+    private ResponseEntity<Void> begin(ClientRegistration client, HttpServletRequest request, Optional<UserId> linkTo) {
         String state = OAuth2State.generate();
         var builder = authorization(client, state);
         OAuth2AuthorizationRequestCustomizers.withPkce().accept(builder);
         var authorization = builder.build();
         this.attempts.store(request.getSession().getId(), state, client,
-                authorization.getAttribute(PkceParameterNames.CODE_VERIFIER));
-        return reply(FOUND).location(URI.create(authorization.getAuthorizationRequestUri())).build();
+                authorization.getAttribute(PkceParameterNames.CODE_VERIFIER), linkTo);
+        return reply(linkTo.isPresent() ? SEE_OTHER : FOUND)
+                .location(URI.create(authorization.getAuthorizationRequestUri())).build();
     }
 
     @GetMapping(OAuth2Provider.CALLBACK_PATH)
@@ -58,19 +75,34 @@ final class OAuth2LoginController {
         var pending = this.attempts.consume(session.getId(), state, provider);
         if (request.getParameter("error") != null) throw new OAuth2LoginFailure(BAD_REQUEST);
         var code = parameter(request, "code");
+        Optional<UserId> linkTo = pending.linking() ? Optional.of(currentUser()) : Optional.empty();
         var client = this.registrations.load(provider);
-        var verifier = OAuth2State.verifier(pending, client);
+        var verifier = pending.verifier(client, linkTo);
         var authorization = authorization(client, state)
                 .attributes(values -> values.put(PkceParameterNames.CODE_VERIFIER, verifier)).build();
         var account = this.http.accountId(client, authorization, code);
-        var user = this.registrations.linkedUser(provider, account);
+        if (linkTo.isPresent()) {
+            this.accounts.link(linkTo.get(), provider, account);
+            return reply(NO_CONTENT).build();
+        }
 
+        var user = this.accounts.linkedUser(provider, account);
         request.changeSessionId();
         var context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
                 new KurumiPrincipal(user), null, List.of()));
         this.contexts.saveContext(context, request, response);
         return reply(NO_CONTENT).build();
+    }
+
+    private UserId currentUser() {
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || !(auth.getPrincipal() instanceof KurumiPrincipal principal)) {
+            throw new OAuth2LoginFailure(UNAUTHORIZED);
+        }
+        var user = principal.userId().orElseThrow(() -> new OAuth2LoginFailure(UNAUTHORIZED));
+        this.accounts.requireActive(user);
+        return user;
     }
 
     private static OAuth2AuthorizationRequest.Builder authorization(ClientRegistration client, String state) {

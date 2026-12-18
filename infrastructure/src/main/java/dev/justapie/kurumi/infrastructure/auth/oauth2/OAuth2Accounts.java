@@ -1,0 +1,61 @@
+package dev.justapie.kurumi.infrastructure.auth.oauth2;
+
+import dev.justapie.kurumi.domain.user.UserId;
+import dev.justapie.kurumi.domain.user.UserState;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Component;
+
+import static org.springframework.http.HttpStatus.CONFLICT;
+import static org.springframework.http.HttpStatus.FORBIDDEN;
+
+@Component
+@RequiredArgsConstructor
+final class OAuth2Accounts {
+    private final JdbcTemplate database;
+
+    UserId linkedUser(String providerId, String accountId) {
+        return this.database.query("""
+                SELECT u.value FROM external_identities e
+                JOIN users u ON u.value = e.user_id
+                JOIN login_methods m ON m.id = e.provider
+                WHERE e.provider = ? AND e.provider_account_id = ?
+                    AND u.state = ? AND u.suspended = false
+                    AND m.enabled AND m.type = 'OAUTH2'
+                """, (row, n) -> new UserId(row.getString(1)), providerId, accountId, UserState.ACTIVE.ordinal())
+                .stream().findFirst().orElseThrow(() -> new OAuth2LoginFailure(FORBIDDEN));
+    }
+
+    void requireActive(UserId user) {
+        var active = this.database.queryForObject("""
+                SELECT EXISTS (SELECT FROM users WHERE value = ? AND state = ? AND suspended = false)
+                """, Boolean.class, user.value(), UserState.ACTIVE.ordinal());
+        if (!Boolean.TRUE.equals(active)) throw new OAuth2LoginFailure(FORBIDDEN);
+    }
+
+    void link(UserId user, String providerId, String accountId) {
+        // Recheck eligibility after the network calls. The unique key arbitrates competing claims.
+        int inserted = this.database.update("""
+                INSERT INTO external_identities (user_id, provider, provider_account_id)
+                SELECT u.value, m.id, ?
+                FROM users u CROSS JOIN login_methods m
+                JOIN oauth_providers p ON p.provider_id = m.id
+                WHERE u.value = ? AND u.state = ? AND u.suspended = false
+                    AND m.id = ? AND m.enabled AND m.type = 'OAUTH2'
+                ON CONFLICT (provider, provider_account_id) DO NOTHING
+                """, accountId, user.value(), UserState.ACTIVE.ordinal(), providerId);
+        if (inserted == 1) return;
+
+        // A concurrent insert may only be visible in a new statement. Check the caller's
+        // eligibility without disclosing the other owner's status.
+        var sameOwner = this.database.query("""
+                SELECT e.user_id = u.value FROM external_identities e
+                JOIN login_methods m ON m.id = e.provider
+                JOIN users u ON u.value = ?
+                WHERE e.provider = ? AND e.provider_account_id = ?
+                    AND u.state = ? AND u.suspended = false AND m.enabled AND m.type = 'OAUTH2'
+                """, (row, n) -> row.getBoolean(1), user.value(), providerId, accountId, UserState.ACTIVE.ordinal())
+                .stream().findFirst().orElseThrow(() -> new OAuth2LoginFailure(FORBIDDEN));
+        if (!sameOwner) throw new OAuth2LoginFailure(CONFLICT);
+    }
+}

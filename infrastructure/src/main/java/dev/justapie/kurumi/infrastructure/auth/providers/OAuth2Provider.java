@@ -36,6 +36,16 @@ public class OAuth2Provider implements LoginMethodProvider {
         }
     }
 
+    // Browser origins omit default ports and never include a trailing slash.
+    public boolean matchesOrigin(String value) {
+        if (!this.origin.isAbsolute()) return false;
+        int port = this.origin.getPort();
+        int defaultPort = "https".equals(this.origin.getScheme()) ? 443 : 80;
+        String expected = this.origin.getScheme() + "://" + this.origin.getHost()
+                + (port == -1 || port == defaultPort ? "" : ":" + port);
+        return expected.equalsIgnoreCase(value);
+    }
+
     @Override
     public Optional<URI> callbackUrl(String id) {
         if (!LoginMethodRegistry.isValid(id)) {

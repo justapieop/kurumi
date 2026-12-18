@@ -112,14 +112,15 @@ class OAuth2LoginTest {
         when(credentials.load("team")).thenReturn(new OAuth2Credentials("client", "secret"));
         var beans = new StaticListableBeanFactory();
         beans.addBean("oauth", credentials);
-        var registrations = new OAuth2Registrations(methods, new OAuth2Provider(BASE),
-                new JdbcTemplate(postgres.getDatabase("oauth_test", "postgres")),
+        var runtime = new JdbcTemplate(postgres.getDatabase("oauth_test", "postgres"));
+        var registrations = new OAuth2Registrations(methods, new OAuth2Provider(BASE), runtime,
                 beans.getBeanProvider(OAuth2Credentials.Source.class));
         var builder = RestClient.builder();
         server = MockRestServiceServer.bindTo(builder).build();
         var configuration = new OAuth2Configuration();
         var contexts = configuration.sessionContexts();
-        var controller = new OAuth2LoginController(registrations, new OAuth2State(redis), new OAuth2Http(builder), contexts);
+        var controller = new OAuth2LoginController(registrations, new OAuth2Accounts(runtime),
+                new OAuth2State(redis), new OAuth2Http(builder), contexts);
         mvc = MockMvcBuilders.standaloneSetup(controller, new SessionProbe())
                 .addFilters(configuration.sessionAuthentication(contexts)).build();
     }

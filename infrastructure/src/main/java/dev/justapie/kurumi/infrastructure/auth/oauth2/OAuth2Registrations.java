@@ -1,7 +1,5 @@
 package dev.justapie.kurumi.infrastructure.auth.oauth2;
 
-import dev.justapie.kurumi.domain.user.UserId;
-import dev.justapie.kurumi.domain.user.UserState;
 import dev.justapie.kurumi.infrastructure.auth.LoginMethodAccess;
 import dev.justapie.kurumi.infrastructure.auth.LoginMethodRegistry;
 import dev.justapie.kurumi.infrastructure.auth.providers.OAuth2Provider;
@@ -27,6 +25,11 @@ final class OAuth2Registrations {
     private final OAuth2Provider provider;
     private final JdbcTemplate database;
     private final ObjectProvider<OAuth2Credentials.Source> credentials;
+
+    ClientRegistration loadForLink(String id, String origin) {
+        if (!this.provider.matchesOrigin(origin)) throw new OAuth2LoginFailure(FORBIDDEN);
+        return load(id);
+    }
 
     ClientRegistration load(String id) {
         if (!LoginMethodRegistry.isValid(id) || "password".equals(id) || !this.methods.isEnabled(id)) {
@@ -63,18 +66,6 @@ final class OAuth2Registrations {
         } catch (RuntimeException failure) {
             throw new OAuth2LoginFailure(SERVICE_UNAVAILABLE);
         }
-    }
-
-    UserId linkedUser(String providerId, String accountId) {
-        return this.database.query("""
-                SELECT u.value FROM external_identities e
-                JOIN users u ON u.value = e.user_id
-                JOIN login_methods m ON m.id = e.provider
-                WHERE e.provider = ? AND e.provider_account_id = ?
-                    AND u.state = ? AND u.suspended = false
-                    AND m.enabled AND m.type = 'OAUTH2'
-                """, (row, n) -> new UserId(row.getString(1)), providerId, accountId, UserState.ACTIVE.ordinal())
-                .stream().findFirst().orElseThrow(() -> new OAuth2LoginFailure(FORBIDDEN));
     }
 
     private static Set<String> scopes(String value) {
