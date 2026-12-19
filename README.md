@@ -447,6 +447,24 @@ login and reject the attempt if the check fails. Changes leave existing
 sessions alone. The `kurumi.audit.authentication` logger records the method
 identifier and new state after a successful commit.
 
+### OAuth account architecture
+
+The HTTP adapter verifies the browser session, single-use state, PKCE
+exchange and provider response. It passes the resulting `ExternalIdentity`
+to the [OAuth account use cases](application/src/main/java/dev/justapie/kurumi/application/auth/ports/in/OAuthAccountUseCase.java).
+An HTTP caller cannot supply a local user ID or a provider account ID.
+
+| Layer | Responsibility |
+| --- | --- |
+| [Domain](domain/src/main/java/dev/justapie/kurumi/domain/auth) | Preserve exact provider account IDs, enforce one identity per provider and determine account eligibility. |
+| [Application](application/src/main/java/dev/justapie/kurumi/application/auth) | Decide whether to sign in, register, link or unlink. Consult ports for the current user, provider availability, ID generation and persistence. |
+| [Infrastructure](infrastructure/src/main/java/dev/justapie/kurumi/infrastructure/auth/oauth2) | Handle OAuth and HTTP, translate failures to status codes, manage Spring Security sessions and implement the ports with PostgreSQL and OpenBao. |
+
+`OAuth2Configuration` exposes the application service through
+`UseCaseAuthorization.protect`. PostgreSQL still enforces unique links,
+creates users and their first links atomically, and serializes removals.
+Provider credential checks finish before unlinking takes database locks.
+
 ### OAuth provider settings
 
 Set `PUBLIC_BASE_URL` in the environment or root `.env` to the public HTTPS
