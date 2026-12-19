@@ -8,7 +8,6 @@ CREATE TABLE oauth_providers (
     token_uri oauth_endpoint_uri NOT NULL,
     user_info_uri oauth_endpoint_uri NOT NULL,
     user_id_attribute text NOT NULL CHECK (user_id_attribute ~ '[^[:space:]]'),
-    -- OAuth scope tokens are space-delimited. An empty string omits the scope parameter.
     scopes text NOT NULL DEFAULT ''
         CHECK (scopes = '' OR (scopes COLLATE "C" ~ '^[!-~]+( [!-~]+)*$' AND scopes !~ '["\\]')),
     client_authentication_method varchar(32) NOT NULL DEFAULT 'client_secret_basic'

@@ -1,4 +1,3 @@
--- Existing links represent sign-in credentials. Never choose a survivor automatically.
 DO $$
 BEGIN
     IF EXISTS (
@@ -13,15 +12,12 @@ $$;
 ALTER TABLE external_identities
     ADD CONSTRAINT external_identities_user_provider_key UNIQUE (user_id, provider);
 
--- Keep DELETE off the runtime role. Only remove a link when the alternative
--- checked by Kurumi is still linked and enabled at the time of removal.
 CREATE FUNCTION unlink_oauth_provider(p_user text, p_provider text, p_alternative text)
 RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
-    -- Serialize competing unlinks before reading the remaining links.
     PERFORM 1 FROM users WHERE value = p_user AND state = 1 AND suspended = false FOR UPDATE;
     IF NOT FOUND THEN RETURN 'inactive'; END IF;
 
@@ -43,7 +39,6 @@ $$;
 
 REVOKE ALL ON FUNCTION unlink_oauth_provider(text, text, text) FROM PUBLIC;
 
--- Bind the function to the migration schema regardless of the caller's search path.
 DO $$
 BEGIN
     EXECUTE format('ALTER FUNCTION unlink_oauth_provider(text, text, text)

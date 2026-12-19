@@ -15,7 +15,6 @@ public class MigrateTest {
             + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;NON_KEYWORDS=VALUE";
 
     private FluentConfiguration h2Config(String mode) {
-        // The role callbacks and V4 use PostgreSQL privileges that H2 does not implement.
         return Migrate.config(mode).skipDefaultCallbacks(true).dataSource(this.url, "sa", "");
     }
 

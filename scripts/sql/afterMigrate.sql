@@ -20,7 +20,6 @@ BEGIN
     GRANT SELECT ON TABLE oauth_providers TO kurumi_runtime;
     GRANT EXECUTE ON FUNCTION unlink_oauth_provider(text, text, text) TO kurumi_runtime;
 
-    -- PostgreSQL can warn and apply only part of a GRANT.
     FOREACH required_privilege IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE'] LOOP
         IF NOT has_table_privilege('kurumi_runtime', 'roles', required_privilege)
             OR NOT has_table_privilege('kurumi_runtime', 'users', required_privilege) THEN

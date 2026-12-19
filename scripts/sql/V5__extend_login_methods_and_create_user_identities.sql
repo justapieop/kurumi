@@ -1,4 +1,3 @@
--- Only the built-in password method has a known type on upgrade.
 ALTER TABLE login_methods
     ADD COLUMN type varchar(16) NOT NULL DEFAULT 'LEGACY';
 
@@ -8,7 +7,6 @@ ALTER TABLE login_methods
     ALTER COLUMN type DROP DEFAULT,
     ADD CONSTRAINT login_methods_type CHECK (type IN ('PASSWORD', 'OAUTH2', 'LEGACY')),
     ADD CONSTRAINT login_methods_password CHECK ((id = 'password') = (type = 'PASSWORD')),
-    -- Only OAuth providers can be referenced by an account link.
     ADD COLUMN oauth_provider varchar(255) GENERATED ALWAYS AS (
         CASE WHEN type = 'OAUTH2' THEN id END
     ) STORED UNIQUE;
