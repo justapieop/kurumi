@@ -4,7 +4,7 @@ plugins {
 
 dependencies {
     implementation project(':infrastructure')
-    implementation platform('org.springframework.boot:spring-boot-dependencies:4.1.2')
+    implementation platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES)
     implementation 'org.springframework.boot:spring-boot-starter'
     runtimeOnly 'org.springframework.boot:spring-boot-starter-actuator'
 
