@@ -1,15 +1,21 @@
 package dev.justapie.kurumi.infrastructure.auth.oauth2;
 
+import dev.justapie.kurumi.application.auth.OAuthFailure;
+import dev.justapie.kurumi.application.auth.ports.in.OAuthAccountUseCase;
+import dev.justapie.kurumi.domain.auth.ExternalIdentity;
 import dev.justapie.kurumi.domain.user.UserId;
 import dev.justapie.kurumi.infrastructure.adapter.user.out.cuid2.UserIdAdapter;
 import dev.justapie.kurumi.infrastructure.auth.LoginMethodAccess;
 import dev.justapie.kurumi.infrastructure.auth.providers.OAuth2Provider;
+import dev.justapie.kurumi.infrastructure.security.UseCaseAuthorization;
 import dev.justapie.kurumi.infrastructure.security.UseCaseAuthorization.KurumiPrincipal;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
+import org.aopalliance.intercept.MethodInterceptor;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.aop.support.DefaultPointcutAdvisor;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
@@ -67,7 +73,7 @@ class OAuth2LoginTest {
     private final OAuth2Credentials.Source credentials = mock(OAuth2Credentials.Source.class);
     private final Map<String, String> pending = new HashMap<>();
     private MockMvc mvc;
-    private OAuth2Accounts accounts;
+    private OAuthAccountUseCase accounts;
     private MockRestServiceServer server;
 
     @BeforeAll
@@ -135,7 +141,10 @@ class OAuth2LoginTest {
         server = MockRestServiceServer.bindTo(builder).build();
         var configuration = new OAuth2Configuration();
         var contexts = configuration.sessionContexts();
-        accounts = new OAuth2Accounts(runtime, new UserIdAdapter());
+        var authorization = new UseCaseAuthorization(
+                new DefaultPointcutAdvisor((MethodInterceptor) invocation -> invocation.proceed()));
+        accounts = configuration.oauthAccounts(authorization, new JdbcOAuthAccountRepository(runtime),
+                registrations, new SpringOAuthSession(), new UserIdAdapter());
         var controller = new OAuth2LoginController(registrations, accounts,
                 new OAuth2State(redis), new OAuth2Http(builder), contexts);
         mvc = MockMvcBuilders.standaloneSetup(controller, new SessionProbe())
@@ -317,10 +326,11 @@ class OAuth2LoginTest {
         Callable<Integer> register = () -> {
             ready.await(10, TimeUnit.SECONDS);
             try {
-                accounts.register("team", "raced");
+                accounts.register(new ExternalIdentity("team", "raced"));
                 return 201;
-            } catch (OAuth2LoginFailure failure) {
-                return failure.status.value();
+            } catch (OAuthFailure failure) {
+                assertEquals(OAuthFailure.Reason.IDENTITY_IN_USE, failure.reason());
+                return 409;
             }
         };
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -486,6 +496,7 @@ class OAuth2LoginTest {
     void requiresActiveUserAndSameOriginPostForUnlinking() throws Exception {
         linkBackup();
         mvc.perform(get(LINKS).session(browser)).andExpect(status().isUnauthorized());
+        mvc.perform(post(UNLINK).session(browser)).andExpect(status().isUnauthorized());
         mvc.perform(post(UNLINK).session(browser).header("Origin", BASE)).andExpect(status().isUnauthorized());
         authenticate(new KurumiPrincipal(Optional.empty()));
         mvc.perform(post(UNLINK).session(browser).header("Origin", BASE)).andExpect(status().isUnauthorized());

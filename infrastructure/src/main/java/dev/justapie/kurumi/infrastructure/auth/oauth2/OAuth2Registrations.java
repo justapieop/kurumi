@@ -1,5 +1,6 @@
 package dev.justapie.kurumi.infrastructure.auth.oauth2;
 
+import dev.justapie.kurumi.application.auth.ports.out.OAuthProviders;
 import dev.justapie.kurumi.infrastructure.auth.LoginMethodAccess;
 import dev.justapie.kurumi.infrastructure.auth.LoginMethodRegistry;
 import dev.justapie.kurumi.infrastructure.auth.providers.OAuth2Provider;
@@ -14,14 +15,13 @@ import org.springframework.stereotype.Component;
 import java.net.URI;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Set;
 
 import static org.springframework.http.HttpStatus.*;
 
 @Component
 @RequiredArgsConstructor
-final class OAuth2Registrations {
+final class OAuth2Registrations implements OAuthProviders {
     private final LoginMethodAccess methods;
     private final OAuth2Provider provider;
     private final JdbcTemplate database;
@@ -31,22 +31,23 @@ final class OAuth2Registrations {
         if (!this.provider.matchesOrigin(origin)) throw new OAuth2LoginFailure(FORBIDDEN);
     }
 
-    // Validate a remaining sign-in route before acquiring any database locks.
-    String alternative(List<String> linked, String removing) {
-        var failure = CONFLICT;
-        for (var id : linked) {
-            if (id.equals(removing)) continue;
-            try {
-                return load(id).getRegistrationId();
-            } catch (OAuth2LoginFailure unavailable) {
-                if (unavailable.status != NOT_FOUND) failure = unavailable.status;
-            }
+    @Override
+    public boolean enabled(String id) {
+        return LoginMethodRegistry.isValid(id) && !"password".equals(id) && this.methods.isEnabled(id);
+    }
+
+    @Override
+    public Availability availability(String provider) {
+        try {
+            load(provider);
+            return Availability.READY;
+        } catch (OAuth2LoginFailure unavailable) {
+            return unavailable.status == NOT_FOUND ? Availability.DISABLED : Availability.UNAVAILABLE;
         }
-        throw new OAuth2LoginFailure(failure);
     }
 
     ClientRegistration load(String id) {
-        if (!LoginMethodRegistry.isValid(id) || "password".equals(id) || !this.methods.isEnabled(id)) {
+        if (!enabled(id)) {
             throw new OAuth2LoginFailure(NOT_FOUND);
         }
         var callback = this.provider.callbackUrl(id).filter(URI::isAbsolute)

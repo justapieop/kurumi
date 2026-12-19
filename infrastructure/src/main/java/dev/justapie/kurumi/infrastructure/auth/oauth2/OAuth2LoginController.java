@@ -1,10 +1,13 @@
 package dev.justapie.kurumi.infrastructure.auth.oauth2;
 
+import dev.justapie.kurumi.application.auth.OAuthFailure;
+import dev.justapie.kurumi.application.auth.ports.in.OAuthAccountUseCase;
 import dev.justapie.kurumi.domain.user.UserId;
 import dev.justapie.kurumi.domain.user.UserState;
 import dev.justapie.kurumi.infrastructure.auth.LoginMethodRegistry;
 import dev.justapie.kurumi.infrastructure.auth.oauth2.OAuth2State.Flow;
 import dev.justapie.kurumi.infrastructure.auth.providers.OAuth2Provider;
+import dev.justapie.kurumi.infrastructure.security.UseCaseAccessDeniedException;
 import dev.justapie.kurumi.infrastructure.security.UseCaseAuthorization.KurumiPrincipal;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -13,7 +16,6 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.authentication.AuthenticationTrustResolverImpl;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
@@ -39,9 +41,8 @@ import static org.springframework.http.HttpStatus.*;
 final class OAuth2LoginController {
     record Registration(UserState state) {}
 
-    private static final AuthenticationTrustResolverImpl TRUST = new AuthenticationTrustResolverImpl();
     private final OAuth2Registrations registrations;
-    private final OAuth2Accounts accounts;
+    private final OAuthAccountUseCase accounts;
     private final OAuth2State attempts;
     private final OAuth2Http http;
     private final HttpSessionSecurityContextRepository contexts;
@@ -54,7 +55,7 @@ final class OAuth2LoginController {
     @PostMapping("/auth/oauth2/register/{provider}")
     ResponseEntity<Void> register(@PathVariable String provider, HttpServletRequest request,
                                   @RequestHeader(value = "Origin", required = false) String origin) {
-        requireSignedOut();
+        this.accounts.requireRegistrationAllowed();
         this.registrations.requireSameOrigin(origin);
         return begin(this.registrations.load(provider), request, Flow.REGISTER, Optional.empty());
     }
@@ -62,27 +63,23 @@ final class OAuth2LoginController {
     @PostMapping("/auth/oauth2/link/{provider}")
     ResponseEntity<Void> link(@PathVariable String provider, HttpServletRequest request,
                               @RequestHeader(value = "Origin", required = false) String origin) {
-        var user = currentUser();
+        var user = this.accounts.requireActiveUser();
         this.registrations.requireSameOrigin(origin);
         return begin(this.registrations.load(provider), request, Flow.LINK, Optional.of(user));
     }
 
     @GetMapping("/auth/oauth2/links")
     ResponseEntity<List<String>> links() {
-        return reply(OK).body(this.accounts.linkedProviders(currentUser()));
+        return reply(OK).body(this.accounts.linkedProviders());
     }
 
     @PostMapping("/auth/oauth2/unlink/{provider}")
     ResponseEntity<Void> unlink(@PathVariable String provider,
                                 @RequestHeader(value = "Origin", required = false) String origin) {
-        var user = currentUser();
+        this.accounts.requireActiveUser();
         this.registrations.requireSameOrigin(origin);
-        var linked = this.accounts.linkedProviders(user);
-        if (!LoginMethodRegistry.isValid(provider) || !linked.contains(provider)) {
-            throw new OAuth2LoginFailure(NOT_FOUND);
-        }
-        var alternative = this.registrations.alternative(linked, provider);
-        this.accounts.unlink(user, provider, alternative);
+        if (!LoginMethodRegistry.isValid(provider)) throw new OAuth2LoginFailure(NOT_FOUND);
+        this.accounts.unlink(provider);
         return reply(NO_CONTENT).build();
     }
 
@@ -109,20 +106,20 @@ final class OAuth2LoginController {
         var pending = this.attempts.consume(session.getId(), state, provider);
         if (request.getParameter("error") != null) throw new OAuth2LoginFailure(BAD_REQUEST);
         var code = parameter(request, "code");
-        if (pending.flow() == Flow.REGISTER) requireSignedOut();
-        Optional<UserId> linkTo = pending.flow() == Flow.LINK ? Optional.of(currentUser()) : Optional.empty();
+        if (pending.flow() == Flow.REGISTER) this.accounts.requireRegistrationAllowed();
+        Optional<UserId> linkTo = pending.flow() == Flow.LINK ? Optional.of(this.accounts.requireActiveUser()) : Optional.empty();
         var client = this.registrations.load(provider);
         var verifier = pending.verifier(client, linkTo);
         var authorization = authorization(client, state)
                 .attributes(values -> values.put(PkceParameterNames.CODE_VERIFIER, verifier)).build();
-        var account = this.http.accountId(client, authorization, code);
+        var identity = this.http.exchange(client, authorization, code);
         return switch (pending.flow()) {
-            case REGISTER -> reply(CREATED).body(new Registration(this.accounts.register(provider, account)));
+            case REGISTER -> reply(CREATED).body(new Registration(this.accounts.register(identity)));
             case LINK -> {
-                this.accounts.link(linkTo.orElseThrow(), provider, account);
+                this.accounts.link(linkTo.orElseThrow(), identity);
                 yield reply(NO_CONTENT).build();
             }
-            case LOGIN -> signIn(this.accounts.linkedUser(provider, account), request, response);
+            case LOGIN -> signIn(this.accounts.signIn(identity), request, response);
         };
     }
 
@@ -133,21 +130,6 @@ final class OAuth2LoginController {
                 new KurumiPrincipal(user), null, List.of()));
         this.contexts.saveContext(context, request, response);
         return reply(NO_CONTENT).build();
-    }
-
-    private static void requireSignedOut() {
-        var auth = SecurityContextHolder.getContext().getAuthentication();
-        if (TRUST.isAuthenticated(auth)) throw new OAuth2LoginFailure(CONFLICT);
-    }
-
-    private UserId currentUser() {
-        var auth = SecurityContextHolder.getContext().getAuthentication();
-        if (!TRUST.isAuthenticated(auth) || !(auth.getPrincipal() instanceof KurumiPrincipal principal)) {
-            throw new OAuth2LoginFailure(UNAUTHORIZED);
-        }
-        var user = principal.userId().orElseThrow(() -> new OAuth2LoginFailure(UNAUTHORIZED));
-        this.accounts.requireActive(user);
-        return user;
     }
 
     private static OAuth2AuthorizationRequest.Builder authorization(ClientRegistration client, String state) {
@@ -167,6 +149,26 @@ final class OAuth2LoginController {
     @ExceptionHandler(OAuth2LoginFailure.class)
     ResponseEntity<Void> rejected(OAuth2LoginFailure failure) {
         return reply(failure.status).build();
+    }
+
+    @ExceptionHandler(UseCaseAccessDeniedException.class)
+    ResponseEntity<Void> denied(UseCaseAccessDeniedException failure) {
+        return reply(switch (failure.reason()) {
+            case AUTHENTICATION_REQUIRED -> UNAUTHORIZED;
+            case INSUFFICIENT_PERMISSION -> FORBIDDEN;
+        }).build();
+    }
+
+    @ExceptionHandler(OAuthFailure.class)
+    ResponseEntity<Void> rejected(OAuthFailure failure) {
+        return reply(switch (failure.reason()) {
+            case AUTHENTICATION_REQUIRED -> UNAUTHORIZED;
+            case INVALID_INITIATOR -> BAD_REQUEST;
+            case ACCOUNT_INELIGIBLE -> FORBIDDEN;
+            case PROVIDER_DISABLED, NOT_LINKED -> NOT_FOUND;
+            case ALREADY_SIGNED_IN, IDENTITY_IN_USE, PROVIDER_ALREADY_LINKED, LAST_SIGN_IN_METHOD -> CONFLICT;
+            case UNAVAILABLE -> SERVICE_UNAVAILABLE;
+        }).build();
     }
 
     @ExceptionHandler(DataAccessException.class)

@@ -1,5 +1,12 @@
 package dev.justapie.kurumi.infrastructure.auth.oauth2;
 
+import dev.justapie.kurumi.application.auth.ports.in.OAuthAccountUseCase;
+import dev.justapie.kurumi.application.auth.ports.out.OAuthAccountRepository;
+import dev.justapie.kurumi.application.auth.ports.out.OAuthProviders;
+import dev.justapie.kurumi.application.auth.ports.out.OAuthSession;
+import dev.justapie.kurumi.application.auth.services.OAuthAccountService;
+import dev.justapie.kurumi.application.user.ports.out.UserIdGenerator;
+import dev.justapie.kurumi.infrastructure.security.UseCaseAuthorization;
 import org.apache.hc.client5.http.config.ConnectionConfig;
 import org.apache.hc.client5.http.config.RequestConfig;
 import org.apache.hc.client5.http.impl.classic.HttpClients;
@@ -18,6 +25,12 @@ import java.net.UnknownHostException;
 
 @Configuration(proxyBeanMethods = false)
 class OAuth2Configuration {
+    @Bean
+    OAuthAccountUseCase oauthAccounts(UseCaseAuthorization authorization, OAuthAccountRepository accounts,
+                                     OAuthProviders providers, OAuthSession session, UserIdGenerator ids) {
+        return authorization.protect(OAuthAccountUseCase.class, new OAuthAccountService(accounts, providers, session, ids));
+    }
+
     @Bean
     HttpSessionSecurityContextRepository sessionContexts() {
         var repository = new HttpSessionSecurityContextRepository();

@@ -1,5 +1,7 @@
 package dev.justapie.kurumi.bootstrap;
 
+import dev.justapie.kurumi.application.auth.ports.in.OAuthAccountUseCase;
+import dev.justapie.kurumi.application.auth.services.OAuthAccountService;
 import dev.justapie.kurumi.application.role.ports.in.CreateRoleUseCase;
 import dev.justapie.kurumi.application.role.ports.out.RoleRepository;
 import dev.justapie.kurumi.application.user.ports.out.UserRepository;
@@ -32,6 +34,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.ApplicationContext;
 import org.springframework.test.context.ActiveProfiles;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -76,6 +79,15 @@ public class MainTest {
         var role = Role.create(new RoleId("super"), "super", permissions, true);
         var compact = authorization.executeAsAuthenticated(Optional.of(role), () -> tokens.signToken("example"));
         assertEquals("example", SignedJWT.parse(compact).getJWTClaimsSet().getStringClaim("data"));
+    }
+
+    @Test
+    void onlyTheProtectedOAuthPortIsExposed(@Autowired OAuthAccountUseCase accounts,
+                                            @Autowired ApplicationContext context) {
+        assertTrue(context.getBeansOfType(OAuthAccountService.class).isEmpty());
+        var denial = assertThrows(UseCaseAccessDeniedException.class, accounts::linkedProviders);
+        assertEquals(UseCaseAccessDeniedException.Reason.AUTHENTICATION_REQUIRED, denial.reason());
+        accounts.requireRegistrationAllowed();
     }
 
     @Test

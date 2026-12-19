@@ -1,5 +1,6 @@
 package dev.justapie.kurumi.infrastructure.auth.oauth2;
 
+import dev.justapie.kurumi.domain.auth.ExternalIdentity;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.client.endpoint.OAuth2AuthorizationCodeGrantRequest;
 import org.springframework.security.oauth2.client.endpoint.RestClientAuthorizationCodeTokenResponseClient;
@@ -29,7 +30,7 @@ final class OAuth2Http {
                 converters.addCustomConverter(new OAuth2AccessTokenResponseHttpMessageConverter())).build());
     }
 
-    String accountId(ClientRegistration client, OAuth2AuthorizationRequest request, String code) {
+    ExternalIdentity exchange(ClientRegistration client, OAuth2AuthorizationRequest request, String code) {
         try {
             var response = OAuth2AuthorizationResponse.success(code).state(request.getState())
                     .redirectUri(client.getRedirectUri()).build();
@@ -44,11 +45,10 @@ final class OAuth2Http {
                     .headers(headers -> headers.setBearerAuth(token.getTokenValue()))
                     .accept(MediaType.APPLICATION_JSON).retrieve().body(JsonNode.class);
             var id = body == null ? null : body.get(userInfo.getUserNameAttributeName());
-            if (id == null || !(id.isString() || id.isIntegralNumber())
-                    || id.asString().isBlank() || id.asString().length() > 255) {
+            if (id == null || !(id.isString() || id.isIntegralNumber())) {
                 throw new OAuth2LoginFailure(BAD_GATEWAY);
             }
-            return id.asString();
+            return new ExternalIdentity(client.getRegistrationId(), id.asString());
         } catch (RuntimeException failure) {
             // Provider error messages and HTTP exceptions can include tokens or user data.
             throw new OAuth2LoginFailure(BAD_GATEWAY);
