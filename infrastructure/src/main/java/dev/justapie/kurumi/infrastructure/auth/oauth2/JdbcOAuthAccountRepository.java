@@ -25,8 +25,6 @@ final class JdbcOAuthAccountRepository implements OAuthAccountRepository {
     @Override
     public void register(User user, ExternalIdentity identity) {
         try {
-            // Recheck the provider after the exchange. A duplicate identity must roll back
-            // the new user as well, so both inserts belong to the same statement.
             int inserted = this.database.update("""
                     WITH eligible AS (
                         SELECT m.id FROM login_methods m JOIN oauth_providers p ON p.provider_id = m.id
@@ -54,7 +52,6 @@ final class JdbcOAuthAccountRepository implements OAuthAccountRepository {
 
     @Override
     public Optional<OAuthAccount> findOwner(ExternalIdentity identity) {
-        // Read ownership and provider enablement in the same snapshot as the user state.
         return load("""
                 u.value = (SELECT owner.user_id FROM external_identities owner
                            JOIN login_methods m ON m.id = owner.provider
@@ -71,7 +68,6 @@ final class JdbcOAuthAccountRepository implements OAuthAccountRepository {
                 """.formatted(predicate), rows -> {
             if (!rows.next()) return Optional.empty();
             var id = new UserId(rows.getString("value"));
-            // Legacy rows may have null flags. Only an explicit false clears suspension.
             var state = Boolean.FALSE.equals(rows.getObject("suspended"))
                     ? UserState.values()[rows.getInt("state")] : UserState.SUSPENDED;
             var identities = new ArrayList<ExternalIdentity>();
@@ -100,7 +96,6 @@ final class JdbcOAuthAccountRepository implements OAuthAccountRepository {
     public void link(UserId user, ExternalIdentity identity) {
         String providerId = identity.provider();
         String accountId = identity.accountId();
-        // Recheck eligibility after the network calls. The unique key arbitrates competing claims.
         int inserted = this.database.update("""
                 INSERT INTO external_identities (user_id, provider, provider_account_id)
                 SELECT u.value, m.id, ?
@@ -112,8 +107,6 @@ final class JdbcOAuthAccountRepository implements OAuthAccountRepository {
                 """, accountId, user.value(), UserState.ACTIVE.ordinal(), providerId);
         if (inserted == 1) return;
 
-        // A concurrent insert may only be visible in a new statement. Check the caller's
-        // eligibility without disclosing the other owner's status.
         var sameOwner = this.database.query("""
                 SELECT e.user_id = u.value AND e.provider_account_id = ? FROM external_identities e
                 JOIN login_methods m ON m.id = e.provider

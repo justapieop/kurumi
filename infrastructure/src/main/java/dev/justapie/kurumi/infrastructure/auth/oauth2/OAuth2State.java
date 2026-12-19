@@ -61,7 +61,6 @@ final class OAuth2State {
         }
     }
 
-    // The callback cannot select the operation or supply a target account.
     private static String prefix(ClientRegistration client, Flow flow, Optional<UserId> linkTo) {
         var registration = fingerprint(client);
         return switch (flow) {
@@ -75,7 +74,6 @@ final class OAuth2State {
         return "kurumi::oauth2::" + digest(session, state, provider);
     }
 
-    // Bind the flow to the original registration, allowing only the client secret to rotate.
     private static String fingerprint(ClientRegistration client) {
         var endpoints = client.getProviderDetails();
         return digest(client.getRegistrationId(), client.getClientId(), client.getRedirectUri(),

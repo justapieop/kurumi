@@ -62,7 +62,6 @@ class OAuth2Configuration {
         return new OAuth2Http(RestClient.builder().requestFactory(oauthRequests));
     }
 
-    // Check the addresses used for the connection, without a second DNS lookup.
     static final class PublicDns extends SystemDefaultDnsResolver {
         @Override
         public InetAddress[] resolve(String host) throws UnknownHostException {

@@ -7,6 +7,5 @@ import java.util.Optional;
 public interface OAuthSession {
     boolean authenticated();
 
-    // An authenticated service principal may have no Kurumi user ID.
     Optional<UserId> userId();
 }

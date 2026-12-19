@@ -1,6 +1,5 @@
 package dev.justapie.kurumi.domain.auth;
 
-/** Provider-scoped account IDs are opaque and case-sensitive. */
 public record ExternalIdentity(String provider, String accountId) {
     public ExternalIdentity {
         if (provider == null || provider.isBlank() || accountId == null || accountId.isBlank()

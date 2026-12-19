@@ -72,7 +72,6 @@ final class OAuth2Registrations implements OAuthProviders {
                     default -> throw new OAuth2LoginFailure(SERVICE_UNAVAILABLE);
                 }), id).stream().findFirst().orElseThrow(() -> new OAuth2LoginFailure(SERVICE_UNAVAILABLE));
 
-        // Release the database connection before contacting OpenBao. Never cache the secret.
         var source = this.credentials.getIfAvailable();
         if (source == null) throw new OAuth2LoginFailure(SERVICE_UNAVAILABLE);
         try {

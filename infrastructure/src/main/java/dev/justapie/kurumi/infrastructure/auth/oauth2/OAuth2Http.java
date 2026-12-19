@@ -50,7 +50,6 @@ final class OAuth2Http {
             }
             return new ExternalIdentity(client.getRegistrationId(), id.asString());
         } catch (RuntimeException failure) {
-            // Provider error messages and HTTP exceptions can include tokens or user data.
             throw new OAuth2LoginFailure(BAD_GATEWAY);
         }
     }

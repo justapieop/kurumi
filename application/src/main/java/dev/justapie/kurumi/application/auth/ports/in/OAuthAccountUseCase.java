@@ -8,7 +8,6 @@ import dev.justapie.kurumi.domain.user.UserState;
 
 import java.util.List;
 
-/** Identity arguments must come from a completed provider exchange. */
 public interface OAuthAccountUseCase {
     @AllowAnonymous
     UserId signIn(ExternalIdentity identity);

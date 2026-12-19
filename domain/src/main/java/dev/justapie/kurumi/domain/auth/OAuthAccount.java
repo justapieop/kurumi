@@ -6,7 +6,6 @@ import dev.justapie.kurumi.domain.user.UserState;
 import java.util.List;
 import java.util.Objects;
 
-/** The sign-in state and linked identities of one Kurumi user. */
 public record OAuthAccount(UserId userId, UserState state, List<ExternalIdentity> identities) {
     public enum LinkStatus { AVAILABLE, ALREADY_LINKED, PROVIDER_TAKEN }
 

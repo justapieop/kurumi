@@ -82,7 +82,6 @@ public final class OAuthAccountService implements OAuthAccountUseCase {
         var linked = account.providers();
         if (!linked.contains(provider)) throw new OAuthFailure(NOT_LINKED);
 
-        // Check provider readiness before taking any locks on this user's links.
         var failure = LAST_SIGN_IN_METHOD;
         for (var candidate : linked) {
             if (candidate.equals(provider)) continue;

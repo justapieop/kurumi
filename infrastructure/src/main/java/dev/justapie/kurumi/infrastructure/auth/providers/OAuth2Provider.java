@@ -36,7 +36,6 @@ public class OAuth2Provider implements LoginMethodProvider {
         }
     }
 
-    // Browser origins omit default ports and never include a trailing slash.
     public boolean matchesOrigin(String value) {
         if (!this.origin.isAbsolute()) return false;
         int port = this.origin.getPort();
